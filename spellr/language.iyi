@@ -13,9 +13,13 @@ pub class Language
   getter pwd : String
 
   @addable : Bool
-  @matcher : PatternSet
+  @name_matcher : PatternSet
+  @shebang_matcher : PatternSet
+  @match_all : Bool
   @project_wordlist : Wordlist?
   @base_wordlists : Array(Wordlist)?
+  @combined_wordlists : Array(Wordlist)?
+  @project_included : Bool
 
   def initialize(
     name : String,
@@ -31,20 +35,37 @@ pub class Language
     @locales = locales
     @addable = addable
     @pwd = pwd
-    patterns = includes.dup
-    hashbangs.each { |hashbang| patterns << "#!:" + hashbang }
-    @matcher = PatternSet.new(patterns)
+    @name_matcher = PatternSet.new(includes)
+    shebang_patterns = [] of String
+    hashbangs.each { |hashbang| shebang_patterns << "#!:" + hashbang }
+    @shebang_matcher = PatternSet.new(shebang_patterns)
+    @match_all = includes.empty? && hashbangs.empty?
     @project_wordlist = nil
     @base_wordlists = nil
+    @combined_wordlists = nil
+    @project_included = false
   end
 
   def addable? : Bool
     @addable
   end
 
-  # The bundled lists are loaded once; the project list is checked on every
-  # call, because interactive editing can create it after the first file.
+  # The bundled lists are loaded once, and the combined answer is cached
+  # too. The project list is looked for again on each call until it exists,
+  # because interactive editing can create it after the first file.
   def wordlists : Array(Wordlist)
+    cached = @combined_wordlists
+    if cached
+      unless @project_included
+        project = project_wordlist
+        if project.exist?
+          cached << project
+          @project_included = true
+        end
+      end
+      return cached
+    end
+
     base = @base_wordlists
     if base.nil?
       base = [] of Wordlist
@@ -58,7 +79,9 @@ pub class Language
     end
     result = base.dup
     project = project_wordlist
-    result << project if project.exist?
+    @project_included = project.exist?
+    result << project if @project_included
+    @combined_wordlists = result
     result
   end
 
@@ -69,8 +92,14 @@ pub class Language
     )
   end
 
+  # A name pattern settles it without reading the file. Only a file no
+  # name pattern matches reads its first line, and only for a language that
+  # has hashbangs.
   def matches?(file : File) : Bool
-    return true if @matcher.empty?
-    @matcher.allows?(file.relative_path, false, file.first_line)
+    return true if @match_all
+    path = file.relative_path
+    return true if !@name_matcher.empty? && @name_matcher.allows?(path)
+    return false if @shebang_matcher.empty?
+    @shebang_matcher.allows?(path, false, file.first_line)
   end
 end

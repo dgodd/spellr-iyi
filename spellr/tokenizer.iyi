@@ -10,6 +10,7 @@ import spellr/line_location::{LineLocation}
 import spellr/line_tokenizer::{LineTokenizer}
 import spellr/key_tuner/naive_bayes::{NaiveBayes}
 import spellr/normalize::{spellr_normalize}
+import spellr/wordlist::{Wordlist}
 
 pub class Tokenizer
   getter file : File
@@ -18,14 +19,20 @@ pub class Tokenizer
   @start_at : ColumnLocation?
   @skip_key : Bool
   @bayes : NaiveBayes
+  @wordlists : Array(Wordlist)?
+  @content : String?
 
   def initialize(
     @file : File,
     @config : Config,
     @start_at : ColumnLocation? = nil,
     @skip_key : Bool = true,
+    wordlists : Array(Wordlist)? = nil,
+    content : String? = nil,
   )
     @bayes = NaiveBayes.shared(@config.key_heuristic_weight)
+    @wordlists = wordlists
+    @content = content
   end
 
   def terms : Array(String)
@@ -55,7 +62,7 @@ pub class Tokenizer
       next if SPELLR_LINE_DISABLE_RE === line_text
       tokenizer.string = line_text
       location = LineLocation.new(@file, line_number, line_start_char, line_start_byte)
-      tokenizer.each_token(skip_term_proc) do |term, char_start, byte_start|
+      tokenizer.each_token(skip_term_proc, @wordlists) do |term, char_start, byte_start|
         column = ColumnLocation.new(location, char_start, byte_start)
         block.call(Token.new(term, column, line_text))
       end
@@ -65,7 +72,11 @@ pub class Tokenizer
   # Yields each line, its number, the byte offset of its start and its
   # character offset, from the line a restart asked for.
   private def each_line(&block : String, Int32, Int32, Int32 -> Nil) : Nil
-    text = @file.read
+    text = if @start_at.nil? && (cached = @content)
+             cached
+           else
+             @file.read
+           end
     start_line = 1
     if start = @start_at
       start_line = start.line_location.line_number

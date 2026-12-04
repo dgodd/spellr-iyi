@@ -20,17 +20,20 @@ pub class FileList
 
     candidates = [] of String
     if @patterns.empty?
-      collect_directory(root, candidates)
+      collect_directory(root, candidates, ignore)
     else
-      @patterns.each { |pattern| expand(pattern, root, candidates) }
+      @patterns.each { |pattern| expand(pattern, root, candidates, ignore) }
     end
 
     chosen = [] of String
+    seen = {} of String => Bool
     candidates.each do |path|
+      next if seen.has_key?(path)
+      seen[path] = true
       relative = relative_path(path, root)
       next if !@config.suppress_file_rules && ignore.ignores?(relative)
       next if !allow.empty? && !allow.allows?(relative)
-      chosen << path unless chosen.includes?(path)
+      chosen << path
     end
     chosen.sorted.map { |path| File.new(path, root) }
   end
@@ -54,32 +57,31 @@ pub class FileList
     PatternSet.new(@config.includes)
   end
 
-  private def collect_directory(directory : String, result : Array(String)) : Nil
-    ignore = build_ignore_rules
+  private def collect_directory(directory : String, result : Array(String), ignore : PatternSet) : Nil
     Dir.children(directory).sorted.each do |name|
       full = directory.ends_with?("/") ? directory + name : directory + "/" + name
       relative = relative_path(full, @config.pwd)
       info = ::File.info?(full, follow_symlinks: false)
       next if info.nil?
       if info.symlink?
-        next if !@config.suppress_file_rules && ignore.ignores?(relative)
+        # Files are filtered once, by `to_a`; only a directory's rules need
+        # to stop the walk here.
         result << full
       elsif info.directory?
         next if !@config.suppress_file_rules && ignore.ignores?(relative, true)
-        collect_directory(full, result)
+        collect_directory(full, result, ignore)
       else
-        next if !@config.suppress_file_rules && ignore.ignores?(relative)
         result << full
       end
     end
   end
 
-  private def expand(pattern : String, root : String, result : Array(String)) : Nil
+  private def expand(pattern : String, root : String, result : Array(String), ignore : PatternSet) : Nil
     absolute = pattern.starts_with?("/") ? pattern : root + "/" + pattern
     info = ::File.info?(absolute, follow_symlinks: false)
     if info
       if info.directory? && !info.symlink?
-        collect_directory(absolute, result)
+        collect_directory(absolute, result, ignore)
       else
         result << absolute
       end

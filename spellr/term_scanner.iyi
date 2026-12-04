@@ -12,30 +12,52 @@
 #     is the plural `s`, so `DVDs` is `DVD`.
 #   * lowercase: a lower-case run, then apostrophe groups, except `'s`.
 #   * uncased: a run of letters that are neither upper nor lower.
+#
+# The scanner works on an array of characters and a start index, and
+# answers how many characters the word takes, so the caller does not copy
+# the rest of the line for every word. ASCII letters take a branch and skip
+# the Unicode tables.
 module spellr/term_scanner
 
 import std/text
 import std/unicode::{Unicode}
 
-pub def scan(text : String) : Tuple(String, Int32)?
-  chars = text.chars
-  return nil if chars.empty?
-
-  first = chars[0]
-  if Unicode.uppercase?(first)
-    if chars.size > 1 && Unicode.lowercase?(chars[1])
-      return build(chars, scan_title(chars))
+pub def scan_chars(chars : Array(Char), start : Int32) : Int32
+  return 0 if start >= chars.size
+  first = chars[start]
+  if upper?(first)
+    if start + 1 < chars.size && lower?(chars[start + 1])
+      return scan_title(chars, start) - start
     end
-    return build(chars, scan_upper(chars))
-  elsif Unicode.lowercase?(first)
-    return build(chars, scan_lower(chars))
+    return scan_upper(chars, start) - start
+  elsif lower?(first)
+    return scan_lower(chars, start) - start
   elsif other_letter?(first)
-    return build(chars, scan_other(chars))
+    return scan_other(chars, start) - start
   end
-  nil
+  0
+end
+
+private def upper?(char : Char) : Bool
+  ord = char.ord
+  if ord < 128
+    ord >= 65 && ord <= 90
+  else
+    Unicode.uppercase?(char)
+  end
+end
+
+private def lower?(char : Char) : Bool
+  ord = char.ord
+  if ord < 128
+    ord >= 97 && ord <= 122
+  else
+    Unicode.lowercase?(char)
+  end
 end
 
 private def other_letter?(char : Char) : Bool
+  return false if char.ord < 128
   Unicode.letter?(char) && !Unicode.lowercase?(char) && !Unicode.uppercase?(char)
 end
 
@@ -43,35 +65,35 @@ private def apostrophe?(char : Char) : Bool
   char == '\'' || char == '’'
 end
 
-private def scan_lower(chars : Array(Char)) : Int32
-  index = 0
-  while index < chars.size && Unicode.lowercase?(chars[index])
+private def scan_lower(chars : Array(Char), start : Int32) : Int32
+  index = start
+  while index < chars.size && lower?(chars[index])
     index = index + 1
   end
   apostrophe_groups(chars, index, true)
 end
 
-private def scan_title(chars : Array(Char)) : Int32
-  index = 1
-  while index < chars.size && Unicode.lowercase?(chars[index])
+private def scan_title(chars : Array(Char), start : Int32) : Int32
+  index = start + 1
+  while index < chars.size && lower?(chars[index])
     index = index + 1
   end
   apostrophe_groups(chars, index, true)
 end
 
-private def scan_upper(chars : Array(Char)) : Int32
-  index = 0
-  while index < chars.size && Unicode.uppercase?(chars[index])
+private def scan_upper(chars : Array(Char), start : Int32) : Int32
+  index = start
+  while index < chars.size && upper?(chars[index])
     index = index + 1
   end
   run_end = index
   index = apostrophe_groups(chars, index, false)
 
-  if index < chars.size && Unicode.lowercase?(chars[index])
-    plural = chars[index] == 's' && (index + 1 >= chars.size || !Unicode.lowercase?(chars[index + 1]))
+  if index < chars.size && lower?(chars[index])
+    plural = chars[index] == 's' && (index + 1 >= chars.size || !lower?(chars[index + 1]))
     unless plural
       if index == run_end
-        index = index - 1 if index > 1
+        index = index - 1 if index - start > 1
       else
         index = run_end
       end
@@ -80,8 +102,8 @@ private def scan_upper(chars : Array(Char)) : Int32
   index
 end
 
-private def scan_other(chars : Array(Char)) : Int32
-  index = 0
+private def scan_other(chars : Array(Char), start : Int32) : Int32
+  index = start
   while index < chars.size && other_letter?(chars[index])
     index = index + 1
   end
@@ -94,7 +116,7 @@ private def apostrophe_groups(chars : Array(Char), from : Int32, lower : Bool) :
     break if index >= chars.size || !apostrophe?(chars[index])
     start = index + 1
     stop = start
-    while stop < chars.size && (lower ? Unicode.lowercase?(chars[stop]) : Unicode.uppercase?(chars[stop]))
+    while stop < chars.size && (lower ? lower?(chars[stop]) : upper?(chars[stop]))
       stop = stop + 1
     end
     break if stop == start
@@ -107,13 +129,89 @@ private def apostrophe_groups(chars : Array(Char), from : Int32, lower : Bool) :
   index
 end
 
-private def build(chars : Array(Char), count : Int32) : Tuple(String, Int32)
-  builder = String::Builder.new
-  index = 0
-  while index < count
-    builder << chars[index]
+# The same rules over an all-ASCII line, byte by byte. Most source lines are
+# ASCII, and this avoids an array of characters for every one of them.
+pub def scan_bytes(text : String, start : Int32) : Int32
+  size = text.bytesize
+  return 0 if start >= size
+  first = text.byte_at(start)
+  if upper_byte?(first)
+    if start + 1 < size && lower_byte?(text.byte_at(start + 1))
+      return scan_title_bytes(text, start) - start
+    end
+    return scan_upper_bytes(text, start) - start
+  elsif lower_byte?(first)
+    return scan_lower_bytes(text, start) - start
+  end
+  0
+end
+
+private def upper_byte?(byte : UInt8) : Bool
+  byte >= 65_u8 && byte <= 90_u8
+end
+
+private def lower_byte?(byte : UInt8) : Bool
+  byte >= 97_u8 && byte <= 122_u8
+end
+
+private def scan_lower_bytes(text : String, start : Int32) : Int32
+  size = text.bytesize
+  index = start
+  while index < size && lower_byte?(text.byte_at(index))
     index = index + 1
   end
-  term = builder.to_s
-  {term, term.bytesize}
+  apostrophe_groups_bytes(text, index, true)
+end
+
+private def scan_title_bytes(text : String, start : Int32) : Int32
+  size = text.bytesize
+  index = start + 1
+  while index < size && lower_byte?(text.byte_at(index))
+    index = index + 1
+  end
+  apostrophe_groups_bytes(text, index, true)
+end
+
+private def scan_upper_bytes(text : String, start : Int32) : Int32
+  size = text.bytesize
+  index = start
+  while index < size && upper_byte?(text.byte_at(index))
+    index = index + 1
+  end
+  run_end = index
+  index = apostrophe_groups_bytes(text, index, false)
+
+  if index < size && lower_byte?(text.byte_at(index))
+    plural = text.byte_at(index) == 115_u8 && (index + 1 >= size || !lower_byte?(text.byte_at(index + 1)))
+    unless plural
+      if index == run_end
+        index = index - 1 if index - start > 1
+      else
+        index = run_end
+      end
+    end
+  end
+  index
+end
+
+private def apostrophe_groups_bytes(text : String, from : Int32, lower : Bool) : Int32
+  size = text.bytesize
+  index = from
+  loop do
+    break if index >= size || text.byte_at(index) != 39_u8 # '\''
+    start = index + 1
+    stop = start
+    while stop < size
+      byte = text.byte_at(stop)
+      break unless lower ? lower_byte?(byte) : upper_byte?(byte)
+      stop = stop + 1
+    end
+    break if stop == start
+    if stop - start == 1
+      only = text.byte_at(start)
+      break if lower ? only == 115_u8 : only == 83_u8
+    end
+    index = stop
+  end
+  index
 end

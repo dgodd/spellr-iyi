@@ -1,4 +1,10 @@
 # A sorted list of words, in a file, with a binary-search membership test.
+#
+# The words are held as one string and the byte offset of each line, not as
+# an array of 266,000 strings. Membership compares the line under the
+# cursor with the term byte for byte; the strings are materialised only for
+# suggestions and when a word is added. Loading the bundled English list was
+# most of a run's start-up before this.
 module spellr/wordlist
 
 import std/text
@@ -10,23 +16,44 @@ pub class Wordlist
   getter name : String
 
   @words : Array(String)?
+  @flat : String?
+  @offsets : Array(Int32)?
   @membership : Hash(String, Bool)
+  @exist : Bool?
 
   def initialize(path : String, name : String? = nil)
     @path = path
     @name = name || path
     @words = nil
+    @flat = nil
+    @offsets = nil
     @membership = {} of String => Bool
+    @exist = nil
   end
 
+  # The words themselves, for a caller that needs to read them: suggestions,
+  # and adding one. A check never calls this.
   def words : Array(String)
-    @words ||= begin
-      if exist?
-        ::File.read(@path).lines
-      else
-        [] of String
+    cached = @words
+    return cached unless cached.nil?
+    flat = ensure_flat
+    return [] of String if flat.nil?
+
+    offsets = @offsets
+    result = [] of String
+    if offsets
+      index = 0
+      while index < offsets.size
+        start = offsets[index]
+        stop = index + 1 < offsets.size ? offsets[index + 1] - 1 : flat.bytesize
+        stop = stop - 1 if stop > start && flat.byte_at(stop - 1) == 10_u8
+        stop = stop - 1 if stop > start && flat.byte_at(stop - 1) == 13_u8
+        result << flat[start, stop - start]
+        index = index + 1
       end
     end
+    @words = result
+    result
   end
 
   def to_a : Array(String)
@@ -37,18 +64,30 @@ pub class Wordlist
     words.each(&block)
   end
 
+  # The number of words, without materialising them.
   def size : Int32
-    words.size
+    cached_words = @words
+    return cached_words.size unless cached_words.nil?
+    cached_offsets = @offsets
+    return cached_offsets.size unless cached_offsets.nil?
+    return 0 if ensure_flat.nil?
+    offsets = @offsets
+    offsets ? offsets.size : 0
   end
 
   # Normalisation happens here, so a wordlist answers about `BAR` as it
   # would about `bar`, and the answer is cached per term.
   def includes?(term : String) : Bool
-    normalized = spellr_normalize(term)
+    includes_normalized?(spellr_normalize(term))
+  end
+
+  # A caller that has already normalised the term, as the checker does once
+  # per token rather than once per wordlist.
+  def includes_normalized?(normalized : String) : Bool
     cached = @membership[normalized]?
     return cached unless cached.nil?
 
-    answer = binary_search(normalized) >= 0
+    answer = found?(normalized)
     @membership[normalized] = answer
     answer
   end
@@ -57,13 +96,27 @@ pub class Wordlist
     normalized = spellr_normalize(term)
     touch
     @membership[normalized] = true
-    insert_sorted(normalized)
-    write(words)
+    entries = words
+    result = [] of String
+    inserted = false
+    entries.each do |entry|
+      if !inserted && normalized < entry
+        result << normalized
+        inserted = true
+      end
+      result << entry
+    end
+    result << normalized unless inserted
+    write(result)
     self
   end
 
   def exist? : Bool
-    ::File.exists?(@path)
+    cached = @exist
+    return cached unless cached.nil?
+    value = ::File.exists?(@path)
+    @exist = value
+    value
   end
 
   def touch : Nil
@@ -73,13 +126,20 @@ pub class Wordlist
   end
 
   def write(entries : Array(String)) : Nil
-    return ::File.write(@path, "") if entries.empty?
-    ::File.write(@path, entries.join("\n") + "\n")
+    content = entries.empty? ? "" : entries.join("\n") + "\n"
+    ::File.write(@path, content)
+    @words = entries
+    @flat = nil
+    @offsets = nil
+    @exist = true
   end
 
   def clear_cache : Nil
     @words = nil
+    @flat = nil
+    @offsets = nil
     @membership = {} of String => Bool
+    @exist = nil
   end
 
   private def parent_dir : String
@@ -87,35 +147,89 @@ pub class Wordlist
     at ? @path[0, at] : "."
   end
 
-  private def binary_search(term : String) : Int32
-    entries = words
+  private def ensure_flat : String?
+    cached = @flat
+    return cached unless cached.nil?
+    return nil unless exist?
+
+    flat = ::File.read(@path)
+    offsets = [] of Int32
+    if flat.bytesize > 0
+      offsets << 0
+      index = 0
+      while index < flat.bytesize
+        if flat.byte_at(index) == 10_u8
+          offsets << index + 1 if index + 1 < flat.bytesize
+        end
+        index = index + 1
+      end
+    end
+    @flat = flat
+    @offsets = offsets
+    flat
+  end
+
+  private def found?(term : String) : Bool
+    entries = @words
+    return binary_search_words(entries, term) unless entries.nil?
+    flat = ensure_flat
+    return false if flat.nil?
+    offsets = @offsets
+    return false if offsets.nil?
+    binary_search_flat(flat, offsets, term)
+  end
+
+  private def binary_search_words(entries : Array(String), term : String) : Bool
     low = 0
     high = entries.size - 1
     while low <= high
       middle = (low + high) // 2
       candidate = entries[middle]
-      return middle if candidate == term
+      return true if candidate == term
       if candidate < term
         low = middle + 1
       else
         high = middle - 1
       end
     end
-    -1
+    false
   end
 
-  private def insert_sorted(term : String) : Nil
-    entries = words
-    result = [] of String
-    inserted = false
-    entries.each do |entry|
-      if !inserted && term < entry
-        result << term
-        inserted = true
+  private def binary_search_flat(flat : String, offsets : Array(Int32), term : String) : Bool
+    low = 0
+    high = offsets.size - 1
+    while low <= high
+      middle = (low + high) // 2
+      start = offsets[middle]
+      stop = middle + 1 < offsets.size ? offsets[middle + 1] - 1 : flat.bytesize
+      stop = stop - 1 if stop > start && flat.byte_at(stop - 1) == 10_u8
+      stop = stop - 1 if stop > start && flat.byte_at(stop - 1) == 13_u8
+      comparison = compare_line(flat, start, stop, term)
+      return true if comparison == 0
+      if comparison < 0
+        low = middle + 1
+      else
+        high = middle - 1
       end
-      result << entry
     end
-    result << term unless inserted
-    @words = result
+    false
+  end
+
+  private def compare_line(flat : String, start : Int32, stop : Int32, term : String) : Int32
+    length = stop - start
+    index = 0
+    while index < length && index < term.bytesize
+      a = flat.byte_at(start + index)
+      b = term.byte_at(index)
+      return a < b ? -1 : 1 if a != b
+      index = index + 1
+    end
+    if length < term.bytesize
+      -1
+    elsif length > term.bytesize
+      1
+    else
+      0
+    end
   end
 end

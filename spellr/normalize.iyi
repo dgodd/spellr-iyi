@@ -1,9 +1,55 @@
-# How a term is compared against a wordlist.
+# How a term is compared against a wordlist: trimmed, lower-cased, and the
+# typographic apostrophe folded onto the ascii one. One pass, one string.
 module spellr/normalize
 
 import std/text
 
-# Trim, downcase, and fold the typographic apostrophe onto the ascii one.
 pub def spellr_normalize(term : String) : String
-  term.strip.downcase.tr("’", "'")
+  return term if already_normalized?(term)
+
+  chars = term.chars
+  start = 0
+  stop = chars.size
+  while start < stop && chars[start].whitespace?
+    start = start + 1
+  end
+  while stop > start && chars[stop - 1].whitespace?
+    stop = stop - 1
+  end
+
+  builder = String::Builder.new(stop - start)
+  index = start
+  while index < stop
+    char = chars[index]
+    if char == '’'
+      builder << '\''
+    else
+      builder << char.downcase
+    end
+    index = index + 1
+  end
+  builder.to_s
+end
+
+# A token with no upper-case ASCII letter, no typographic apostrophe and no
+# space at either end is its own normal form. Most words are, and this is
+# the check's hottest call.
+private def already_normalized?(term : String) : Bool
+  size = term.bytesize
+  return false if size == 0
+  first = term.byte_at(0)
+  last = term.byte_at(size - 1)
+  return false if first <= 32_u8 || last <= 32_u8
+  return false if first >= 128_u8 || last >= 128_u8
+
+  index = 0
+  while index < size
+    byte = term.byte_at(index)
+    return false if byte >= 65_u8 && byte <= 90_u8
+    if byte == 0xE2_u8 && index + 2 < size
+      return false if term.byte_at(index + 1) == 0x80_u8 && term.byte_at(index + 2) == 0x99_u8
+    end
+    index = index + 1
+  end
+  true
 end

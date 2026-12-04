@@ -31,29 +31,30 @@ pub class Check
   end
 
   private def check_and_count_file(file : File) : Nil
-    unless readable?(file)
+    content = readable_content(file)
+    if content.nil?
       @reporter.warn("Skipped unreadable file: #{aqua file.relative_path}")
       return
     end
-    check_file(file)
+    check_file(file, content)
     @reporter.increment("checked")
   end
 
-  private def check_file(file : File) : Nil
+  private def check_file(file : File, content : String) : Nil
     start_at : ColumnLocation? = nil
     loop do
-      restart = tokenize_and_report(file, start_at)
+      restart = tokenize_and_report(file, start_at, content)
       break if restart.nil?
       start_at = restart.location
     end
   end
 
-  private def tokenize_and_report(file : File, start_at : ColumnLocation?) : Token?
+  private def tokenize_and_report(file : File, start_at : ColumnLocation?, content : String) : Token?
     wordlists = wordlists_for(file)
-    skip = ->(term : String) { wordlists.any? { |wordlist| wordlist.includes?(term) } }
-    tokenizer = Tokenizer.new(file, @config, start_at)
+    supplied = start_at.nil? ? content : nil
+    tokenizer = Tokenizer.new(file, @config, start_at, true, wordlists, supplied)
     restart : Token? = nil
-    tokenizer.each_token(skip) do |token|
+    tokenizer.each_token do |token|
       next unless restart.nil?
       yielded = @reporter.call(token)
       if yielded.nil?
@@ -71,10 +72,12 @@ pub class Check
     list
   end
 
-  private def readable?(file : File) : Bool
-    return false unless ::File.exists?(file.path)
-    return false if ::File.directory?(file.path)
-    return false unless ::File.readable?(file.path)
-    Spellr::Utf8.valid?(::File.read(file.path))
+  private def readable_content(file : File) : String?
+    return nil unless ::File.exists?(file.path)
+    return nil if ::File.directory?(file.path)
+    return nil unless ::File.readable?(file.path)
+    content = ::File.read(file.path)
+    return nil unless Spellr::Utf8.valid?(content)
+    content
   end
 end

@@ -274,6 +274,30 @@ $ spellr-bin --suppress-file-rules .git/COMMIT_EDITMSG
 
 **Note: this still ignores files outside of the current directory.**
 
+## Performance
+
+The compiled binary is faster than the Ruby 0.12.0 gem on the same corpus.
+On the Ruby repository's own 95 files it takes about 0.14 s, against 0.21 s
+for Ruby with `--no-parallel` and 0.22 s with its parallel worker pool. On
+300 synthetic source files it takes about 0.27 s, against 0.42 s for Ruby
+sequential and roughly level with Ruby's parallel run. Measured on macOS
+arm64 with the page cache warm, iyi 0.22.0.
+
+What got it there:
+
+* the bundled wordlists are held as one string plus the byte offset of each
+  line, not as 266,000 separate strings; the strings are materialised only
+  for suggestions and when a word is added;
+* all-ASCII lines scan bytes and never build an array of characters;
+* urls, keys, hex and spellr controls are prefiltered from the first bytes,
+  so their large patterns are not run at every word;
+* a file's first line is read once from a 256-byte prefix, rather than once
+  per language that has hashbang patterns; and
+* each file is read once, validated as UTF-8, and handed to the tokenizer.
+
+`--parallel` is still accepted and checked; the scan itself runs in one
+deterministic order (see `PORTING.md`).
+
 ## Development
 
 ```bash

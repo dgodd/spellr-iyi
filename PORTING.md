@@ -33,7 +33,10 @@ The wordlists and the classifier data are copied unchanged.
   singleton state.
 * **`--parallel` is accepted and ignored.** The output is the same, and it
   is written in a deterministic file order. The flag survives because
-  scripts and configs pass it.
+  scripts and configs pass it. iyi's `Share` rules make sharing the mutable
+  wordlist caches across `spawn(unit: :new)` tasks a redesign; the
+  sequential path is tuned instead (README, "Performance"), and is faster
+  than Ruby's sequential run and about level with its parallel one.
 * **Interactive mode reads lines, not keystrokes.** iyi's prelude offers
   whole-line input; a raw single-key terminal session is not provided. The
   commands are `a`, `s`, `S`, `r <word>`, `R <word>`, `h`, a suggestion's

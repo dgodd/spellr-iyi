@@ -1,5 +1,9 @@
 # A small gitignore-style matcher: the include and exclude lists, and the
 # `.gitignore` each directory carries.
+#
+# The common shapes — `*.png`, `Gemfile.lock`, `*.rb` — are answered by a
+# suffix or a literal comparison, not a regex. That is what a check spends
+# its file-walk on, and the regex engine was most of it.
 module spellr/pattern
 
 import std/regex::{Regex}
@@ -8,13 +12,42 @@ import std/text
 # The last matching rule decides; 1 is a positive match, -1 a negated one,
 # 0 that nothing matched.
 pub class PatternSet
+  enum RuleKind
+    Regex
+    Suffix
+    Literal
+  end
+
   struct Rule
-    getter matcher : Regex
+    getter kind : RuleKind
     getter positive : Bool
     getter directory_only : Bool
     getter shebang : String?
+    getter matcher : Regex?
+    getter suffix : String?
+    getter literal : String?
 
-    def initialize(@matcher : Regex, @positive : Bool, @directory_only : Bool, @shebang : String?)
+    def initialize(
+      @kind : RuleKind,
+      @positive : Bool,
+      @directory_only : Bool,
+      @shebang : String?,
+      @matcher : Regex?,
+      @suffix : String?,
+      @literal : String?,
+    )
+    end
+
+    def self.regex(matcher : Regex, positive : Bool, directory_only : Bool, shebang : String?) : Rule
+      new(RuleKind::Regex, positive, directory_only, shebang, matcher, nil, nil)
+    end
+
+    def self.suffix(suffix : String, positive : Bool, directory_only : Bool) : Rule
+      new(RuleKind::Suffix, positive, directory_only, nil, nil, suffix, nil)
+    end
+
+    def self.literal(literal : String, positive : Bool, directory_only : Bool) : Rule
+      new(RuleKind::Literal, positive, directory_only, nil, nil, nil, literal)
     end
   end
 
@@ -22,9 +55,7 @@ pub class PatternSet
 
   def initialize(patterns : Array(String))
     @rules = [] of Rule
-    patterns.each do |pattern|
-      add(pattern)
-    end
+    patterns.each { |pattern| add(pattern) }
   end
 
   def empty? : Bool
@@ -36,7 +67,7 @@ pub class PatternSet
     return if text.empty?
 
     if text.starts_with?("#!:")
-      @rules << Rule.new(Regex.new("\\A(?:.*)\\z"), true, false, text[3, text.size - 3])
+      @rules << Rule.regex(Regex.new("\\A(?:.*)\\z"), true, false, text[3, text.bytesize - 3])
       return
     end
     return if text.starts_with?("#")
@@ -44,22 +75,27 @@ pub class PatternSet
     positive = true
     if text.starts_with?("!")
       positive = false
-      text = text[1, text.size - 1]
+      text = text[1, text.bytesize - 1]
     end
 
     directory_only = text.ends_with?("/")
-    text = text[0, text.size - 1] if directory_only
+    text = text[0, text.bytesize - 1] if directory_only
     anchored = text.starts_with?("/")
-    text = text[1, text.size - 1] if anchored
+    text = text[1, text.bytesize - 1] if anchored
 
-    body = glob_to_regex(text)
-    expression = if text.includes?("/") || anchored
-                   "\\A#{body}\\z"
-                 else
-                   "\\A(?:.*/)?#{body}\\z"
-                 end
-
-    @rules << Rule.new(Regex.new(expression), positive, directory_only, nil)
+    if simple_literal?(text)
+      @rules << Rule.literal(text, positive, directory_only)
+    elsif simple_suffix?(text)
+      @rules << Rule.suffix(text[1, text.bytesize - 1], positive, directory_only)
+    else
+      body = glob_to_regex(text)
+      expression = if text.includes?("/") || anchored
+                     "\\A#{body}\\z"
+                   else
+                     "\\A(?:.*/)?#{body}\\z"
+                   end
+      @rules << Rule.regex(Regex.new(expression), positive, directory_only, nil)
+    end
   end
 
   # Decide about `path` (relative, slash-separated). The full path and every
@@ -70,13 +106,28 @@ pub class PatternSet
     result = 0
     @rules.each do |rule|
       candidates.each do |candidate, is_directory|
+        matched = false
         if shebang = rule.shebang
-          if first_line && first_line.starts_with?("#!") && first_line.includes?(shebang)
-            result = rule.positive ? 1 : -1
+          matched = !first_line.nil? && first_line.starts_with?("#!") && first_line.includes?(shebang)
+        elsif rule.directory_only && !is_directory
+          matched = false
+        else
+          case rule.kind
+          when RuleKind::Suffix
+            if suffix = rule.suffix
+              matched = candidate.ends_with?(suffix)
+            end
+          when RuleKind::Literal
+            if literal = rule.literal
+              matched = literal_matches?(candidate, literal)
+            end
+          when RuleKind::Regex
+            if matcher = rule.matcher
+              matched = matcher.match?(candidate)
+            end
           end
-        elsif !(rule.directory_only && !is_directory) && rule.matcher.match?(candidate)
-          result = rule.positive ? 1 : -1
         end
+        result = rule.positive ? 1 : -1 if matched
       end
     end
     result
@@ -94,11 +145,16 @@ pub class PatternSet
     decision(path, directory, first_line) == 1
   end
 
+  private def literal_matches?(candidate : String, literal : String) : Bool
+    return candidate == literal if literal.includes?("/")
+    candidate == literal || candidate.ends_with?("/" + literal)
+  end
+
   private def ancestors_of(path : String, directory : Bool) : Array(Tuple(String, Bool))
     found = [] of Tuple(String, Bool)
     position = 0
-    while position < path.size
-      if path[position] == '/'
+    while position < path.bytesize
+      if path.byte_at(position) == 47_u8 # '/'
         found << {path[0, position], true}
       end
       position = position + 1
@@ -107,16 +163,33 @@ pub class PatternSet
     found
   end
 
+  private def simple_literal?(text : String) : Bool
+    text.each_char do |char|
+      return false if char == '*' || char == '?' || char == '[' || char == ']'
+    end
+    true
+  end
+
+  private def simple_suffix?(text : String) : Bool
+    return false unless text.starts_with?("*")
+    rest = text[1, text.bytesize - 1]
+    return false if rest.includes?("/")
+    rest.each_char do |char|
+      return false if char == '*' || char == '?' || char == '[' || char == ']'
+    end
+    true
+  end
+
   private def glob_to_regex(pattern : String) : String
     result = String::Builder.new
     index = 0
-    while index < pattern.size
-      char = pattern[index]
+    while index < pattern.bytesize
+      char = pattern.byte_at(index).unsafe_chr
       case char
       when '*'
-        if index + 1 < pattern.size && pattern[index + 1] == '*'
+        if index + 1 < pattern.bytesize && pattern.byte_at(index + 1) == 42_u8
           index = index + 1
-          if index + 1 < pattern.size && pattern[index + 1] == '/'
+          if index + 1 < pattern.bytesize && pattern.byte_at(index + 1) == 47_u8
             index = index + 1
             result << "(?:.*/)?"
           else
@@ -130,16 +203,12 @@ pub class PatternSet
       when '['
         result << '['
         index = index + 1
-        if index < pattern.size && (pattern[index] == '!' || pattern[index] == '^')
+        if index < pattern.bytesize && (pattern.byte_at(index) == 33_u8 || pattern.byte_at(index) == 94_u8)
           result << '^'
           index = index + 1
         end
-        while index < pattern.size && pattern[index] != ']'
-          if pattern[index] == '\\'
-            result << "\\\\"
-          else
-            result << pattern[index]
-          end
+        while index < pattern.bytesize && pattern.byte_at(index) != 93_u8
+          result << pattern.byte_at(index).unsafe_chr
           index = index + 1
         end
         result << ']'

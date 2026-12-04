@@ -130,6 +130,8 @@ makefile
 marketplacer
 matcher
 matchers
+materialised
+materialising
 maths
 mdn
 memoized
@@ -150,6 +152,7 @@ org
 param
 params
 png
+prefiltered
 prg
 punycode
 pwd

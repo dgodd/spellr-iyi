@@ -8,7 +8,12 @@ pub class File
   getter path : String
   getter pwd : String
 
+  @first_line : String?
+  @first_line_loaded : Bool
+
   def initialize(@path : String, @pwd : String = ".")
+    @first_line = nil
+    @first_line_loaded = false
   end
 
   # The location-less token a test or a suggester builds with no file behind it.
@@ -35,6 +40,7 @@ pub class File
 
   def write(contents : String) : Nil
     ::File.write(@path, contents)
+    @first_line_loaded = false
   end
 
   def exist? : Bool
@@ -45,19 +51,29 @@ pub class File
     ::File.delete(@path)
   end
 
-  # The first line, or nil when the file cannot be read. A hashbang is all
-  # this is for, so a short prefix is enough and a whole read is not.
+  # The first line, read once and only from a short prefix. A hashbang is
+  # all this is for, so a whole read is wasted — and it was done up to
+  # seven times per file, once per language with include patterns.
   def first_line : String?
+    return @first_line if @first_line_loaded
+    @first_line_loaded = true
+    @first_line = nil
     return nil unless exist?
-    text = read
+
+    handle = ::File.open(@path)
+    text = handle.read_bytes(256)
+    handle.close
     at = text.byte_index("\n")
-    at ? text[0, at] : text
+    line = at ? text[0, at] : text
+    @first_line = line
+    line
   end
 
   # Replace *byte_len* bytes at *byte_start* with *replacement*, counted in
   # bytes because that is what `String#[]` counts here.
   def insert(replacement : String, byte_start : Int32, byte_len : Int32) : Nil
     body = read
+    @first_line_loaded = false
     before = body[0, byte_start]
     after_start = byte_start + byte_len
     after = body[after_start, body.bytesize - after_start]

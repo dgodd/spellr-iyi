@@ -1,12 +1,13 @@
 # Whether a byte string is well-formed UTF-8. A file that is not is skipped
 # rather than tokenized.
+@[Unsafe("UTF-8 validation reads the string's bytes through a raw pointer, in one pass, without copying")]
 module spellr/utf8
 
 import std/text
 
 pub def valid?(text : String) : Bool
-  bytes = text.bytes
-  size = bytes.size
+  bytes = text.to_unsafe
+  size = text.bytesize
   index = 0
   while index < size
     first = bytes[index]

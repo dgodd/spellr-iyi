@@ -1,17 +1,29 @@
 # Scan one line for words, skipping the shapes that are not words.
+#
+# The scanner keeps a character cursor beside the byte offset, so a word's
+# character position costs no copy of the line and no second walk over it.
+# The rest of the line is never copied: a regex is matched at the byte
+# offset, and the word itself is read from the line's characters.
 module spellr/line_tokenizer
 
 import std/regex::{Regex}
 import std/string_scanner::{StringScanner}
+import std/text
 import std/unicode::{Unicode}
 import spellr/config::{Config}
 import spellr/key_tuner/naive_bayes::{NaiveBayes}
-import spellr/term_scanner::{scan}
+import spellr/term_scanner::{scan_chars, scan_bytes}
+import spellr/wordlist::{Wordlist}
+import spellr/normalize::{spellr_normalize}
 import spellr/token_regexps::*
 
 pub class LineTokenizer
   @scanner : StringScanner
   @line : String
+  @ascii : Bool
+  @chars : Array(Char)
+  @char_pos : Int32
+  @byte_pos : Int32
   @skip_key : Bool
   @disabled : Bool
   @config : Config
@@ -19,24 +31,28 @@ pub class LineTokenizer
   @min_alpha : Regex?
 
   def initialize(
-    @line : String,
+    line : String,
     @config : Config,
     @bayes : NaiveBayes,
     @skip_key : Bool = false,
   )
-    @scanner = StringScanner.new(@line)
+    @line = line
+    @ascii = ascii_line?(line)
+    @chars = @ascii ? [] of Char : line.chars
+    @char_pos = 0
+    @byte_pos = 0
+    @scanner = StringScanner.new(line)
     @disabled = false
     @min_alpha = nil
   end
 
   def string=(line : String) : Nil
     @line = line
+    @ascii = ascii_line?(line)
+    @chars = @ascii ? [] of Char : line.chars
+    @char_pos = 0
+    @byte_pos = 0
     @scanner = StringScanner.new(line)
-    nil
-  end
-
-  def pos=(position : Int32) : Nil
-    @scanner.offset = position
     nil
   end
 
@@ -48,38 +64,117 @@ pub class LineTokenizer
     end
   end
 
-  # Yields the term and where it begins, in characters and in bytes.
-  def each_token(skip_term_proc : Proc(String, Bool)? = nil, &block : String, Int32, Int32 -> Nil) : Nil
+  # Yields the term and where it begins, in characters and in bytes. A
+  # term is skipped when the wordlists know it, or when the caller's proc
+  # says so.
+  def each_token(
+    skip_term_proc : Proc(String, Bool)? = nil,
+    wordlists : Array(Wordlist)? = nil,
+    &block : String, Int32, Int32 -> Nil
+  ) : Nil
     until @scanner.eos?
       term = next_term
       next if term.nil?
-      if @disabled
-        next
-      end
-      if skip_term_proc
+      next if @disabled
+      if known = wordlists
+        next if known_in?(term, known)
+      elsif skip_term_proc
         next if skip_term_proc.call(term)
       end
-      byte_end = @scanner.offset
-      byte_start = byte_end - term.bytesize
-      char_start = @line[0, byte_start].size
+      byte_start = @scanner.offset - term.bytesize
+      char_start = @ascii ? byte_start : @char_pos - term.size
       block.call(term, char_start, byte_start)
     end
   end
 
+  private def known_in?(term : String, wordlists : Array(Wordlist)) : Bool
+    normalized = spellr_normalize(term)
+    index = 0
+    while index < wordlists.size
+      return true if wordlists[index].includes_normalized?(normalized)
+      index = index + 1
+    end
+    false
+  end
+
   private def next_term : String?
-    return nil if skip_nonwords_and_flags
+    if skip_nonwords_and_flags
+      sync_char_pos
+      return nil
+    end
     scan_term
   end
 
   private def scan_term : String?
-    rest = @scanner.rest
-    return nil if rest.empty?
-    matched = scan(rest)
-    return nil if matched.nil?
-    term = matched[0]
-    @scanner.offset = @scanner.offset + matched[1]
-    return nil if term.size < @config.word_minimum_length
+    count = @ascii ? scan_bytes(@line, @byte_pos) : scan_chars(@chars, @char_pos)
+    if count <= 0
+      advance_chars(1) if (@ascii ? @byte_pos < @line.bytesize : @char_pos < @chars.size)
+      return nil
+    end
+    term = if count < @config.word_minimum_length
+             nil
+           elsif @ascii
+             @line[@byte_pos, count]
+           else
+             build_term(@char_pos, count)
+           end
+    advance_chars(count)
     term
+  end
+
+  private def build_term(start : Int32, count : Int32) : String
+    builder = String::Builder.new(count)
+    index = 0
+    while index < count
+      builder << @chars[start + index]
+      index = index + 1
+    end
+    builder.to_s
+  end
+
+  private def advance_chars(count : Int32) : Nil
+    if @ascii
+      @byte_pos = @byte_pos + count
+      @char_pos = @byte_pos
+      @scanner.offset = @byte_pos
+      return
+    end
+    bytes = 0
+    index = 0
+    while index < count && @char_pos + index < @chars.size
+      bytes = bytes + utf8_length(@chars[@char_pos + index])
+      index = index + 1
+    end
+    @char_pos = @char_pos + index
+    @scanner.offset = @scanner.offset + bytes
+    @byte_pos = @scanner.offset
+  end
+
+  # Move the character cursor to the scanner's byte offset.
+  private def sync_char_pos : Nil
+    if @ascii
+      @byte_pos = @scanner.offset
+      @char_pos = @byte_pos
+      return
+    end
+    target = @scanner.offset
+    while @byte_pos < target && @char_pos < @chars.size
+      @byte_pos = @byte_pos + utf8_length(@chars[@char_pos])
+      @char_pos = @char_pos + 1
+    end
+  end
+
+  private def utf8_length(char : Char) : Int32
+    ord = char.ord
+    if ord < 0x80
+      1
+    elsif ord < 0x800
+      2
+    elsif ord < 0x10000
+      3
+    else
+      4
+    end
   end
 
   private def skip_nonwords_and_flags : Bool
@@ -89,45 +184,232 @@ pub class LineTokenizer
   end
 
   private def skip_nonwords : Bool
-    return true unless @scanner.skip(NOT_EVEN_NON_WORDS_RE).nil?
-    return true unless @scanner.skip(SHELL_COLOR_ESCAPE_RE).nil?
-    return true unless @scanner.skip(BACKSLASH_ESCAPE_RE).nil?
-    return true unless @scanner.skip(URL_ENCODED_ENTITIES_RE).nil?
-    return true if skip_guarded(HEX_RE) { |char| Unicode.letter?(char) }
-    return true unless @scanner.skip(URL_RE).nil?
-    return true if skip_guarded(KEY_PATTERNS_RE) { |char| Unicode.letter?(char) || char.digit? }
+    first = current_byte
+
+    return true if skip_not_even
+    if first == 92_u8 # backslash
+      return true unless @scanner.skip(SHELL_COLOR_ESCAPE_RE).nil?
+      return true unless @scanner.skip(BACKSLASH_ESCAPE_RE).nil?
+    end
+    if first == 37_u8 # percent
+      return true unless @scanner.skip(URL_ENCODED_ENTITIES_RE).nil?
+    end
+    if first == 35_u8 || first == 48_u8 # '#' or '0'
+      return true if skip_guarded_letter(HEX_RE)
+    end
+    if url_possible?
+      return true unless @scanner.skip(URL_RE).nil?
+    end
+    if key_possible?
+      return true if skip_guarded_alnum(KEY_PATTERNS_RE)
+    end
     return true if skip_key_heuristically
     skip_after_key
   end
 
-  private def skip_guarded(expression : Regex, &guard : Char -> Bool) : Bool
-    rest = @scanner.rest
-    return false if rest.empty?
-    found = expression.match_at(rest, 0)
-    return false if found.nil?
-    term = found[0]
-    following = found.post_match.chars
-    unless following.empty?
-      return false if guard.call(following[0])
+  # NOT_EVEN, written out: a run of characters that are not letters,
+  # digits, or one of / % # \.
+  private def skip_not_even : Bool
+    if @ascii
+      start = @byte_pos
+      index = start
+      size = @line.bytesize
+      while index < size
+        break if not_even_excluded_byte?(@line.byte_at(index))
+        index = index + 1
+      end
+      return false if index == start
+      advance_chars(index - start)
+      return true
     end
-    @scanner.offset = @scanner.offset + term.bytesize
+    start = @char_pos
+    index = start
+    while index < @chars.size
+      break if not_even_excluded?(@chars[index])
+      index = index + 1
+    end
+    return false if index == start
+    advance_chars(index - start)
     true
+  end
+
+  private def ascii_line?(line : String) : Bool
+    index = 0
+    size = line.bytesize
+    while index < size
+      return false if line.byte_at(index) >= 128_u8
+      index = index + 1
+    end
+    true
+  end
+
+  private def not_even_excluded_byte?(byte : UInt8) : Bool
+    ascii_letter?(byte) || (byte >= 48_u8 && byte <= 57_u8) ||
+      byte == 47_u8 || byte == 37_u8 || byte == 35_u8 || byte == 92_u8
+  end
+
+  private def letter_byte?(byte : UInt8) : Bool
+    (byte >= 65_u8 && byte <= 90_u8) || (byte >= 97_u8 && byte <= 122_u8)
+  end
+
+  private def digit_byte?(byte : UInt8) : Bool
+    byte >= 48_u8 && byte <= 57_u8
+  end
+
+  private def not_even_excluded?(char : Char) : Bool
+    ord = char.ord
+    if ord < 128
+      (ord >= 65 && ord <= 90) || (ord >= 97 && ord <= 122) ||
+        (ord >= 48 && ord <= 57) ||
+        ord == 47 || ord == 37 || ord == 35 || ord == 92
+    else
+      Unicode.letter?(char)
+    end
+  end
+
+  # A url has a slash (every scheme but mailto, every path), an at sign
+  # (userinfo), or `mailto:`. A plain word, or `Foo::Bar`, has none, so the
+  # large url pattern is not run at its start.
+  private def url_possible? : Bool
+    offset = @scanner.offset
+    return false if offset >= @line.bytesize
+    limit = @line.bytesize
+    stop = offset + 1024
+    stop = limit if stop > limit
+    index = offset
+    saw_slash = false
+    saw_at = false
+    while index < stop
+      byte = @line.byte_at(index)
+      break if byte == 32_u8 || byte == 9_u8 || byte == 10_u8 || byte == 13_u8
+      saw_slash = true if byte == 47_u8
+      saw_at = true if byte == 64_u8
+      index = index + 1
+    end
+    return true if saw_slash || saw_at
+    starts_with_mailto?(offset)
+  end
+
+  private def starts_with_mailto?(offset : Int32) : Bool
+    return false if offset + 7 > @line.bytesize
+    return false unless @line.byte_at(offset) == 109_u8     # m
+    return false unless @line.byte_at(offset + 1) == 97_u8  # a
+    return false unless @line.byte_at(offset + 2) == 105_u8 # i
+    return false unless @line.byte_at(offset + 3) == 108_u8 # l
+    return false unless @line.byte_at(offset + 4) == 116_u8 # t
+    return false unless @line.byte_at(offset + 5) == 111_u8 # o
+    @line.byte_at(offset + 6) == 58_u8                      # :
+  end
+
+  # The key patterns all begin with one of five short prefixes.
+  private def key_possible? : Bool
+    offset = @scanner.offset
+    return false if offset + 3 > @line.bytesize
+    first = @line.byte_at(offset)
+    second = @line.byte_at(offset + 1)
+    third = @line.byte_at(offset + 2)
+    if first == 83_u8 && second == 71_u8 && third == 46_u8 # SG.
+      return true
+    end
+    if first == 112_u8 && second == 114_u8 && third == 103_u8 # prg
+      return true
+    end
+    if first == 71_u8 && second == 84_u8 && third == 77_u8 # GTM
+      return true
+    end
+    if first == 115_u8 && second == 104_u8 && third == 97_u8 # sha
+      return true
+    end
+    if first == 100_u8 && second == 97_u8 && third == 116_u8 # dat
+      return true
+    end
+    false
+  end
+
+  private def current_byte : UInt8
+    return 0_u8 if @scanner.eos?
+    @line.byte_at(@scanner.offset)
+  end
+
+  private def skip_guarded_letter(expression : Regex) : Bool
+    return false if @scanner.eos?
+    found = expression.match_at(@line, @scanner.offset)
+    return false if found.nil?
+    finish = found.byte_end(0)
+    return false if next_is_letter?(finish)
+    @scanner.offset = finish
+    true
+  end
+
+  private def skip_guarded_alnum(expression : Regex) : Bool
+    return false if @scanner.eos?
+    found = expression.match_at(@line, @scanner.offset)
+    return false if found.nil?
+    finish = found.byte_end(0)
+    return false if next_is_alnum?(finish)
+    @scanner.offset = finish
+    true
+  end
+
+  private def next_is_letter?(index : Int32) : Bool
+    return false if index >= @line.bytesize
+    byte = @line.byte_at(index)
+    if byte < 128
+      ascii_letter?(byte)
+    else
+      true
+    end
+  end
+
+  private def next_is_alnum?(index : Int32) : Bool
+    return false if index >= @line.bytesize
+    byte = @line.byte_at(index)
+    if byte < 128
+      ascii_letter?(byte) || (byte >= 48_u8 && byte <= 57_u8)
+    else
+      true
+    end
+  end
+
+  private def ascii_letter?(byte : UInt8) : Bool
+    (byte >= 65_u8 && byte <= 90_u8) || (byte >= 97_u8 && byte <= 122_u8)
+  end
+
+  # A possible key needs a digit and at least the minimum length; a plain
+  # word fails both, so the key regex is not run for it.
+  private def possible_key_possible? : Bool
+    offset = @scanner.offset
+    return false if offset >= @line.bytesize
+    first = @line.byte_at(offset)
+    return false unless ascii_letter?(first) || (first >= 48_u8 && first <= 57_u8)
+    index = offset
+    digits = 0
+    length = 0
+    limit = @line.bytesize
+    while index < limit
+      byte = @line.byte_at(index)
+      if ascii_letter?(byte) || (byte >= 48_u8 && byte <= 57_u8) || byte == 43_u8 || byte == 47_u8 || byte == 45_u8 || byte == 95_u8 || byte == 61_u8
+        digits = digits + 1 if byte >= 48_u8 && byte <= 57_u8
+        length = length + 1
+        index = index + 1
+      else
+        break
+      end
+    end
+    digits > 0 && length >= @config.key_minimum_length
   end
 
   private def skip_key_heuristically : Bool
     return false unless @skip_key
-    rest = @scanner.rest
-    return false if rest.empty?
-    found = POSSIBLE_KEY_RE.match_at(rest, 0)
+    return false if @scanner.eos?
+    return false unless possible_key_possible?
+    found = POSSIBLE_KEY_RE.match_at(@line, @scanner.offset)
     return false if found.nil?
+    finish = found.byte_end(0)
+    return false if next_is_alnum?(finish)
     possible = found[0]
-    following = found.post_match.chars
-    unless following.empty?
-      next_char = following[0]
-      return false if Unicode.letter?(next_char) || next_char.digit?
-    end
     return false unless key?(possible)
-    @scanner.offset = @scanner.offset + possible.bytesize
+    @scanner.offset = finish
     true
   end
 
@@ -153,68 +435,112 @@ pub class LineTokenizer
     skip_sequential_letters
   end
 
-  # `abcdef...`, letters that run in order. Written by hand because the
-  # original's trailing lookahead is not available.
+  private def skip_leftover : Bool
+    if @ascii
+      return false if @byte_pos >= @line.bytesize
+      first = @line.byte_at(@byte_pos)
+      if first == 47_u8 || first == 37_u8 || first == 35_u8 || first == 92_u8
+        advance_chars(1)
+        return true
+      end
+      return false unless digit_byte?(first)
+      count = 0
+      size = @line.bytesize
+      while @byte_pos + count < size && digit_byte?(@line.byte_at(@byte_pos + count))
+        count = count + 1
+      end
+      advance_chars(count)
+      return true
+    end
+    return false if @char_pos >= @chars.size
+    first = @chars[@char_pos]
+    if first == '/' || first == '%' || first == '#' || first == '\\'
+      advance_chars(1)
+      return true
+    end
+    return false unless first.digit?
+    count = 0
+    while @char_pos + count < @chars.size && @chars[@char_pos + count].digit?
+      count = count + 1
+    end
+    advance_chars(count)
+    true
+  end
+
+  private def skip_repeated_letters : Bool
+    if @ascii
+      size = @line.bytesize
+      return false if @byte_pos + 1 >= size
+      first = @line.byte_at(@byte_pos)
+      return false unless letter_byte?(first)
+      count = 1
+      while @byte_pos + count < size && @line.byte_at(@byte_pos + count) == first
+        count = count + 1
+      end
+      return false if count < 2
+      return false if @byte_pos + count < size && letter_byte?(@line.byte_at(@byte_pos + count))
+      advance_chars(count)
+      return true
+    end
+    return false if @char_pos + 1 >= @chars.size
+    first = @chars[@char_pos]
+    return false unless letter?(first)
+    count = 1
+    while @char_pos + count < @chars.size && @chars[@char_pos + count] == first
+      count = count + 1
+    end
+    return false if count < 2
+    return false if @char_pos + count < @chars.size && letter?(@chars[@char_pos + count])
+    advance_chars(count)
+    true
+  end
+
+  # `abcdef...`, letters that run in order.
   private def skip_sequential_letters : Bool
-    chars = @scanner.rest.chars
-    return false if chars.empty?
+    if @ascii
+      size = @line.bytesize
+      return false if @byte_pos >= size
+      expected = 97
+      count = 0
+      while @byte_pos + count < size
+        byte = @line.byte_at(@byte_pos + count)
+        down = (byte >= 65_u8 && byte <= 90_u8) ? byte + 32_u8 : byte
+        break unless down.to_i32 == expected
+        count = count + 1
+        break if expected == 122
+        expected = expected + 1
+      end
+      return false if count < 3
+      return false if @byte_pos + count < size && letter_byte?(@line.byte_at(@byte_pos + count))
+      advance_chars(count)
+      return true
+    end
+    return false if @char_pos >= @chars.size
     expected = 'a'
     count = 0
-    while count < chars.size && chars[count].downcase == expected
+    while @char_pos + count < @chars.size && @chars[@char_pos + count].downcase == expected
       count = count + 1
       break if expected == 'z'
       expected = (expected.ord + 1).unsafe_chr
     end
     return false if count < 3
-    return false if count < chars.size && Unicode.letter?(chars[count])
-    @scanner.offset = @scanner.offset + byte_length(chars, count)
+    return false if @char_pos + count < @chars.size && letter?(@chars[@char_pos + count])
+    advance_chars(count)
     true
   end
 
-  private def skip_leftover : Bool
-    chars = @scanner.rest.chars
-    return false if chars.empty?
-    first = chars[0]
-    if first == '/' || first == '%' || first == '#' || first == '\\'
-      @scanner.offset = @scanner.offset + first.to_s.bytesize
-      return true
+  private def letter?(char : Char) : Bool
+    ord = char.ord
+    if ord < 128
+      (ord >= 65 && ord <= 90) || (ord >= 97 && ord <= 122)
+    else
+      Unicode.letter?(char)
     end
-    return false unless first.digit?
-    count = 0
-    while count < chars.size && chars[count].digit?
-      count = count + 1
-    end
-    @scanner.offset = @scanner.offset + byte_length(chars, count)
-    true
-  end
-
-  private def skip_repeated_letters : Bool
-    chars = @scanner.rest.chars
-    return false if chars.size < 2
-    first = chars[0]
-    return false unless Unicode.letter?(first)
-    count = 1
-    while count < chars.size && chars[count] == first
-      count = count + 1
-    end
-    return false if count < 2
-    return false if count < chars.size && Unicode.letter?(chars[count])
-    @scanner.offset = @scanner.offset + byte_length(chars, count)
-    true
-  end
-
-  private def byte_length(chars : Array(Char), count : Int32) : Int32
-    total = 0
-    index = 0
-    while index < count
-      total = total + chars[index].to_s.bytesize
-      index = index + 1
-    end
-    total
   end
 
   private def skip_and_track_disable : Bool
     return false if @disabled
+    return false unless current_byte == 115_u8 # 's'
     return false if @scanner.skip(SPELLR_DISABLE_RE).nil?
     @disabled = true
     true
@@ -222,6 +548,7 @@ pub class LineTokenizer
 
   private def skip_and_track_enable : Bool
     return false unless @disabled
+    return false unless current_byte == 115_u8 # 's'
     return false if @scanner.skip(SPELLR_ENABLE_RE).nil?
     @disabled = false
     true
