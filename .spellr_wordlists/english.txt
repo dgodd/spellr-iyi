@@ -28,6 +28,7 @@ capfile
 casecmp
 changelog
 charpos
+charset
 cli
 cmd
 codebase
@@ -170,6 +171,7 @@ rubygems
 rvm
 scss
 sendgrid
+sftp
 shelljoin
 shellsplit
 shellwords

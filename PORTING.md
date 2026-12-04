@@ -20,11 +20,13 @@ The wordlists and the classifier data are copied unchanged.
 ## Differences the language forced
 
 * **No lookaround or backreferences.** iyi's regular-expression engine
-  refuses both. The four word patterns (`TitleCase`, `ALLCAPS`, `lowercase`,
-  `uncased`) and their possessive and acronym boundaries are therefore a
-  hand-written scanner in `spellr/term_scanner.iyi`. The hex, key and
-  data-url patterns lost their trailing `(?![[:alnum:]])` and check the
-  next character in code instead.
+  refuses both, so the whole line scanner is hand-written rather than one
+  regex. `spellr/term_scanner.iyi` covers the four word patterns
+  (`TitleCase`, `ALLCAPS`, `lowercase`, `uncased`) with their possessive and
+  acronym boundaries, and `spellr/line_tokenizer.iyi` covers the urls, keys,
+  hex, escapes and `spellr:` controls. The regular-expression engine is now
+  only used for the configured file globs (`spellr/pattern.iyi`), the key
+  classifier's training data, and the final candidate-key check.
 * **No exceptions.** Errors are values. The one error the command line
   reports — a missing or unreadable config file — is a member of the parse
   result, and unreadable files are skipped after a check rather than caught.

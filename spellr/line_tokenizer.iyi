@@ -15,7 +15,6 @@ import spellr/key_tuner/naive_bayes::{NaiveBayes}
 import spellr/term_scanner::{scan_chars, scan_bytes}
 import spellr/wordlist::{Wordlist}
 import spellr/normalize::{spellr_normalize}
-import spellr/token_regexps::*
 
 pub class LineTokenizer
   @scanner : StringScanner
@@ -188,21 +187,19 @@ pub class LineTokenizer
 
     return true if skip_not_even
     if first == 92_u8 # backslash
-      return true unless @scanner.skip(SHELL_COLOR_ESCAPE_RE).nil?
-      return true unless @scanner.skip(BACKSLASH_ESCAPE_RE).nil?
+      return true if skip_shell_color_escape
+      return true if skip_backslash_escape
     end
     if first == 37_u8 # percent
-      return true unless @scanner.skip(URL_ENCODED_ENTITIES_RE).nil?
+      return true if skip_url_encoded
     end
     if first == 35_u8 || first == 48_u8 # '#' or '0'
-      return true if skip_guarded_letter(HEX_RE)
+      return true if skip_hex
     end
     if url_possible?
-      return true unless @scanner.skip(URL_RE).nil?
+      return true if skip_url
     end
-    if key_possible?
-      return true if skip_guarded_alnum(KEY_PATTERNS_RE)
-    end
+    return true if skip_key_pattern
     return true if skip_key_heuristically
     skip_after_key
   end
@@ -290,6 +287,80 @@ pub class LineTokenizer
     starts_with_mailto?(offset)
   end
 
+  private def skip_url_encoded : Bool
+    offset = @scanner.offset
+    return false if offset + 3 > @line.bytesize
+    return false unless @line.byte_at(offset) == 37_u8 # '%'
+    return false unless url_encoded_byte?(@line.byte_at(offset + 1))
+    return false unless url_encoded_byte?(@line.byte_at(offset + 2))
+    @scanner.offset = offset + 3
+    true
+  end
+
+  # `%[0-8A-F]{2}`, case-sensitive as the original pattern was.
+  private def url_encoded_byte?(byte : UInt8) : Bool
+    (byte >= 48_u8 && byte <= 56_u8) || (byte >= 65_u8 && byte <= 70_u8)
+  end
+
+  # `#(?:\h{6}|\h{3})` or `0x\h+`, not followed by a letter.
+  private def skip_hex : Bool
+    offset = @scanner.offset
+    limit = @line.bytesize
+    first = @line.byte_at(offset)
+    if first == 35_u8 # '#'
+      if offset + 7 <= limit && hex_run?(offset + 1, 6) && !next_is_letter?(offset + 7)
+        @scanner.offset = offset + 7
+        return true
+      end
+      if offset + 4 <= limit && hex_run?(offset + 1, 3) && !next_is_letter?(offset + 4)
+        @scanner.offset = offset + 4
+        return true
+      end
+      return false
+    end
+    # '0'
+    return false if offset + 2 > limit
+    second = @line.byte_at(offset + 1)
+    return false unless second == 120_u8 || second == 88_u8 # x or X
+    index = offset + 2
+    start = index
+    while index < limit && hex_byte?(@line.byte_at(index))
+      index = index + 1
+    end
+    return false if index == start
+    return false if next_is_letter?(index)
+    @scanner.offset = index
+    true
+  end
+
+  private def hex_run?(start : Int32, count : Int32) : Bool
+    index = 0
+    while index < count
+      return false unless hex_byte?(@line.byte_at(start + index))
+      index = index + 1
+    end
+    true
+  end
+
+  private def hex_byte?(byte : UInt8) : Bool
+    (byte >= 48_u8 && byte <= 57_u8) ||
+      (byte >= 65_u8 && byte <= 70_u8) ||
+      (byte >= 97_u8 && byte <= 102_u8)
+  end
+
+  private def skip_literal(text : String) : Bool
+    offset = @scanner.offset
+    size = text.bytesize
+    return false if offset + size > @line.bytesize
+    index = 0
+    while index < size
+      return false if @line.byte_at(offset + index) != text.byte_at(index)
+      index = index + 1
+    end
+    @scanner.offset = offset + size
+    true
+  end
+
   private def starts_with_mailto?(offset : Int32) : Bool
     return false if offset + 7 > @line.bytesize
     return false unless @line.byte_at(offset) == 109_u8     # m
@@ -301,54 +372,419 @@ pub class LineTokenizer
     @line.byte_at(offset + 6) == 58_u8                      # :
   end
 
-  # The key patterns all begin with one of five short prefixes.
-  private def key_possible? : Bool
-    offset = @scanner.offset
-    return false if offset + 3 > @line.bytesize
-    first = @line.byte_at(offset)
-    second = @line.byte_at(offset + 1)
-    third = @line.byte_at(offset + 2)
-    if first == 83_u8 && second == 71_u8 && third == 46_u8 # SG.
-      return true
-    end
-    if first == 112_u8 && second == 114_u8 && third == 103_u8 # prg
-      return true
-    end
-    if first == 71_u8 && second == 84_u8 && third == 77_u8 # GTM
-      return true
-    end
-    if first == 115_u8 && second == 104_u8 && third == 97_u8 # sha
-      return true
-    end
-    if first == 100_u8 && second == 97_u8 && third == 116_u8 # dat
-      return true
-    end
-    false
-  end
-
   private def current_byte : UInt8
     return 0_u8 if @scanner.eos?
     @line.byte_at(@scanner.offset)
   end
 
-  private def skip_guarded_letter(expression : Regex) : Bool
-    return false if @scanner.eos?
-    found = expression.match_at(@line, @scanner.offset)
-    return false if found.nil?
-    finish = found.byte_end(0)
-    return false if next_is_letter?(finish)
+  # `\\(?:e|0?33)\[\d+(?:;\d+)*m`, the terminal colours some files carry.
+  private def skip_shell_color_escape : Bool
+    offset = @scanner.offset
+    limit = @line.bytesize
+    index = offset + 1
+    return false if index >= limit
+    byte = @line.byte_at(index)
+    if byte == 101_u8 # 'e'
+      index = index + 1
+    elsif byte == 48_u8 # '0'
+      return false if index + 2 >= limit
+      return false unless @line.byte_at(index + 1) == 51_u8 # '3'
+      return false unless @line.byte_at(index + 2) == 51_u8 # '3'
+      index = index + 3
+    elsif byte == 51_u8 # '3'
+      return false if index + 1 >= limit
+      return false unless @line.byte_at(index + 1) == 51_u8 # '3'
+      index = index + 2
+    else
+      return false
+    end
+    return false if index >= limit
+    return false unless @line.byte_at(index) == 91_u8 # '['
+    index = index + 1
+    start = index
+    while index < limit && digit_byte?(@line.byte_at(index))
+      index = index + 1
+    end
+    return false if index == start
+    while index < limit && @line.byte_at(index) == 59_u8 # ';'
+      part = index + 1
+      cursor = part
+      while cursor < limit && digit_byte?(@line.byte_at(cursor))
+        cursor = cursor + 1
+      end
+      break if cursor == part
+      index = cursor
+    end
+    return false if index >= limit
+    return false unless @line.byte_at(index) == 109_u8 # 'm'
+    @scanner.offset = index + 1
+    true
+  end
+
+  # `\\[a-zA-Z]`
+  private def skip_backslash_escape : Bool
+    offset = @scanner.offset
+    return false if offset + 2 > @line.bytesize
+    return false unless letter_byte?(@line.byte_at(offset + 1))
+    @scanner.offset = offset + 2
+    true
+  end
+
+  # The six fixed-shape keys. Each has a short literal prefix, so the runs
+  # are only measured when the prefix matches.
+  private def skip_key_pattern : Bool
+    offset = @scanner.offset
+    limit = @line.bytesize
+    return false if offset >= limit
+    finish = key_pattern_end(offset, limit)
+    return false if finish < 0
+    return false if next_is_alnum?(finish)
     @scanner.offset = finish
     true
   end
 
-  private def skip_guarded_alnum(expression : Regex) : Bool
-    return false if @scanner.eos?
-    found = expression.match_at(@line, @scanner.offset)
-    return false if found.nil?
-    finish = found.byte_end(0)
-    return false if next_is_alnum?(finish)
+  private def key_pattern_end(offset : Int32, limit : Int32) : Int32
+    first = @line.byte_at(offset)
+    if first == 83_u8 # 'S'
+      # SG.[\w\-]{22}.[\w\-]{43}
+      return -1 unless literal_at?(offset, "SG.")
+      index = offset + 3
+      return -1 unless run_of?(index, 22, limit, 0)
+      index = index + 22
+      return -1 if index >= limit || @line.byte_at(index) != 46_u8 # '.'
+      index = index + 1
+      return -1 unless run_of?(index, 43, limit, 0)
+      index + 43
+    elsif first == 112_u8 # 'p'
+      # prg-\h{8}-\h{4}-\h{4}-\h{4}-\h{12}
+      return -1 unless literal_at?(offset, "prg-")
+      index = offset + 4
+      return -1 unless run_of?(index, 8, limit, 1)
+      index = index + 8
+      return -1 if index >= limit || @line.byte_at(index) != 45_u8 # '-'
+      index = index + 1
+      return -1 unless run_of?(index, 4, limit, 1)
+      index = index + 4
+      return -1 if index >= limit || @line.byte_at(index) != 45_u8
+      index = index + 1
+      return -1 unless run_of?(index, 4, limit, 1)
+      index = index + 4
+      return -1 if index >= limit || @line.byte_at(index) != 45_u8
+      index = index + 1
+      return -1 unless run_of?(index, 4, limit, 1)
+      index = index + 4
+      return -1 if index >= limit || @line.byte_at(index) != 45_u8
+      index = index + 1
+      return -1 unless run_of?(index, 12, limit, 1)
+      index + 12
+    elsif first == 71_u8 # 'G'
+      # GTM-[A-Z0-9]{7}
+      return -1 unless literal_at?(offset, "GTM-")
+      index = offset + 4
+      return -1 unless run_of?(index, 7, limit, 2)
+      index + 7
+    elsif first == 115_u8 # 's'
+      # sha512-[A-Za-z0-9=;+/]{88}, sha1-[A-Za-z0-9=+/]{28}
+      if literal_at?(offset, "sha512-")
+        index = offset + 7
+        return -1 unless run_of?(index, 88, limit, 4)
+        index + 88
+      elsif literal_at?(offset, "sha1-")
+        index = offset + 5
+        return -1 unless run_of?(index, 28, limit, 3)
+        index + 28
+      else
+        -1
+      end
+    elsif first == 100_u8 # 'd'
+      # data:[a-z/;0-9\-]+;base64,[A-Za-z0-9+/]+=*
+      data_url_end(offset, limit)
+    else
+      -1
+    end
+  end
+
+  private def data_url_end(offset : Int32, limit : Int32) : Int32
+    return -1 unless literal_at?(offset, "data:")
+    index = offset + 5
+    comma = index
+    while comma < limit && data_media_byte?(@line.byte_at(comma))
+      comma = comma + 1
+    end
+    return -1 if comma >= limit || @line.byte_at(comma) != 44_u8 # ','
+    return -1 if comma - index < 7
+    return -1 unless literal_at?(comma - 7, ";base64")
+    cursor = comma + 1
+    start = cursor
+    while cursor < limit && data_payload_byte?(@line.byte_at(cursor))
+      cursor = cursor + 1
+    end
+    return -1 if cursor == start
+    while cursor < limit && @line.byte_at(cursor) == 61_u8 # '='
+      cursor = cursor + 1
+    end
+    cursor
+  end
+
+  private def run_of?(start : Int32, count : Int32, limit : Int32, kind : Int32) : Bool
+    return false if start + count > limit
+    index = 0
+    while index < count
+      return false unless key_class_byte?(@line.byte_at(start + index), kind)
+      index = index + 1
+    end
+    true
+  end
+
+  private def key_class_byte?(byte : UInt8, kind : Int32) : Bool
+    if kind == 0
+      letter_byte?(byte) || digit_byte?(byte) || byte == 95_u8 || byte == 45_u8
+    elsif kind == 1
+      hex_byte?(byte)
+    elsif kind == 2
+      (byte >= 65_u8 && byte <= 90_u8) || digit_byte?(byte)
+    elsif kind == 3
+      letter_byte?(byte) || digit_byte?(byte) ||
+        byte == 61_u8 || byte == 43_u8 || byte == 47_u8
+    else
+      letter_byte?(byte) || digit_byte?(byte) ||
+        byte == 61_u8 || byte == 59_u8 || byte == 43_u8 || byte == 47_u8
+    end
+  end
+
+  private def data_media_byte?(byte : UInt8) : Bool
+    (byte >= 97_u8 && byte <= 122_u8) || digit_byte?(byte) ||
+      byte == 47_u8 || byte == 59_u8 || byte == 45_u8
+  end
+
+  private def data_payload_byte?(byte : UInt8) : Bool
+    letter_byte?(byte) || digit_byte?(byte) || byte == 43_u8 || byte == 47_u8
+  end
+
+  private def literal_at?(offset : Int32, text : String) : Bool
+    size = text.bytesize
+    return false if offset + size > @line.bytesize
+    index = 0
+    while index < size
+      return false if @line.byte_at(offset + index) != text.byte_at(index)
+      index = index + 1
+    end
+    true
+  end
+
+  # URL_RE, written out. The alternatives are tried in the order the
+  # pattern lists them, and the first one that matches wins.
+  private def skip_url : Bool
+    offset = @scanner.offset
+    limit = @line.bytesize
+    finish = url_scheme_alternative(offset, limit)
+    if finish < 0
+      finish = url_userinfo_alternative(offset, limit)
+    end
+    if finish < 0
+      finish = url_hostname_alternative(offset, limit)
+    end
+    return false if finish < 0
     @scanner.offset = finish
     true
+  end
+
+  private def url_scheme_alternative(offset : Int32, limit : Int32) : Int32
+    index = match_url_scheme(offset, limit)
+    return -1 if index < 0
+    index = match_userinfo(index, limit)
+    index = match_hostname(index, limit)
+    return -1 if index < 0
+    index = match_port(index, limit)
+    index = match_path(index, limit)
+    match_rest(index, limit)
+  end
+
+  private def url_userinfo_alternative(offset : Int32, limit : Int32) : Int32
+    index = match_userinfo(offset, limit)
+    return -1 if index == offset
+    index = match_hostname(index, limit)
+    return -1 if index < 0
+    index = match_port(index, limit)
+    index = match_path(index, limit)
+    match_rest(index, limit)
+  end
+
+  private def url_hostname_alternative(offset : Int32, limit : Int32) : Int32
+    index = match_hostname(offset, limit)
+    return -1 if index < 0
+    index = match_port(index, limit)
+    after_port = index
+    index = match_path(index, limit)
+    return -1 if index == after_port
+    match_rest(index, limit)
+  end
+
+  private def match_url_scheme(offset : Int32, limit : Int32) : Int32
+    if offset + 2 <= limit && @line.byte_at(offset) == 47_u8 &&
+       @line.byte_at(offset + 1) == 47_u8 # '//'
+      return offset + 2
+    end
+    return offset + 7 if literal_at?(offset, "http://")
+    return offset + 8 if literal_at?(offset, "https://")
+    return offset + 7 if literal_at?(offset, "sftp://")
+    return offset + 6 if literal_at?(offset, "ftp://")
+    return offset + 7 if literal_at?(offset, "mailto:")
+    -1
+  end
+
+  private def match_userinfo(offset : Int32, limit : Int32) : Int32
+    index = offset
+    while index < limit && url_alnum_byte?(@line.byte_at(index))
+      index = index + 1
+    end
+    return offset if index == offset
+    if index + 1 < limit && @line.byte_at(index) == 58_u8 # ':'
+      cursor = index + 1
+      start = cursor
+      while cursor < limit && url_alnum_byte?(@line.byte_at(cursor))
+        cursor = cursor + 1
+      end
+      if cursor > start && cursor < limit && @line.byte_at(cursor) == 64_u8 # '@'
+        return cursor + 1
+      end
+    end
+    if index < limit && @line.byte_at(index) == 64_u8 # '@'
+      return index + 1
+    end
+    offset
+  end
+
+  private def match_hostname(offset : Int32, limit : Int32) : Int32
+    index = match_host_label(offset, limit)
+    if index > offset
+      dots = 0
+      while index < limit && @line.byte_at(index) == 46_u8 # '.'
+        label_end = match_host_label(index + 1, limit)
+        break if label_end == index + 1
+        index = label_end
+        dots = dots + 1
+      end
+      return index if dots > 0
+    end
+    return offset + 9 if literal_at?(offset, "localhost")
+    -1
+  end
+
+  private def match_host_label(offset : Int32, limit : Int32) : Int32
+    index = offset
+    while index < limit && host_label_byte?(@line.byte_at(index))
+      index = index + 1
+    end
+    index
+  end
+
+  private def match_port(offset : Int32, limit : Int32) : Int32
+    return offset unless offset < limit && @line.byte_at(offset) == 58_u8 # ':'
+    index = offset + 1
+    start = index
+    while index < limit && digit_byte?(@line.byte_at(index))
+      index = index + 1
+    end
+    return offset if index == start
+    index
+  end
+
+  private def match_path(offset : Int32, limit : Int32) : Int32
+    return offset unless offset < limit && @line.byte_at(offset) == 47_u8 # '/'
+    index = offset + 1
+    while index < limit
+      byte = @line.byte_at(index)
+      if path_byte?(byte)
+        index = index + 1
+      elsif byte == 37_u8 && percent_escape?(index, limit)
+        index = index + 3
+      else
+        break
+      end
+    end
+    index
+  end
+
+  private def match_query(offset : Int32, limit : Int32) : Int32
+    return offset unless offset < limit && @line.byte_at(offset) == 63_u8 # '?'
+    index = match_query_part(offset + 1, limit)
+    return offset if index == offset + 1
+    while index < limit && @line.byte_at(index) == 38_u8 # '&'
+      part_end = match_query_part(index + 1, limit)
+      break if part_end == index + 1
+      index = part_end
+    end
+    index
+  end
+
+  private def match_query_part(offset : Int32, limit : Int32) : Int32
+    index = offset
+    while index < limit
+      byte = @line.byte_at(index)
+      if query_byte?(byte)
+        index = index + 1
+      elsif byte == 37_u8 && percent_escape?(index, limit)
+        index = index + 3
+      else
+        break
+      end
+    end
+    index
+  end
+
+  private def match_fragment(offset : Int32, limit : Int32) : Int32
+    return offset unless offset < limit && @line.byte_at(offset) == 35_u8 # '#'
+    index = offset + 1
+    start = index
+    while index < limit
+      byte = @line.byte_at(index)
+      if fragment_byte?(byte)
+        index = index + 1
+      elsif byte == 37_u8 && percent_escape?(index, limit)
+        index = index + 3
+      else
+        break
+      end
+    end
+    return offset if index == start
+    index
+  end
+
+  private def match_rest(offset : Int32, limit : Int32) : Int32
+    index = match_query(offset, limit)
+    match_fragment(index, limit)
+  end
+
+  private def percent_escape?(offset : Int32, limit : Int32) : Bool
+    offset + 2 < limit &&
+      hex_byte?(@line.byte_at(offset + 1)) && hex_byte?(@line.byte_at(offset + 2))
+  end
+
+  private def url_alnum_byte?(byte : UInt8) : Bool
+    letter_byte?(byte) || digit_byte?(byte) || byte >= 128_u8
+  end
+
+  private def host_label_byte?(byte : UInt8) : Bool
+    url_alnum_byte?(byte) || byte == 45_u8 || byte == 92_u8
+  end
+
+  private def path_byte?(byte : UInt8) : Bool
+    url_alnum_byte?(byte) || byte == 61_u8 || byte == 64_u8 || byte == 33_u8 ||
+      byte == 36_u8 || byte == 38_u8 || byte == 126_u8 || byte == 45_u8 ||
+      byte == 47_u8 || byte == 46_u8 || byte == 95_u8 || byte == 92_u8
+  end
+
+  private def query_byte?(byte : UInt8) : Bool
+    url_alnum_byte?(byte) || byte == 61_u8 || byte == 33_u8 || byte == 36_u8 ||
+      byte == 45_u8 || byte == 47_u8 || byte == 46_u8 || byte == 95_u8 ||
+      byte == 92_u8
+  end
+
+  private def fragment_byte?(byte : UInt8) : Bool
+    url_alnum_byte?(byte) || byte == 61_u8 || byte == 33_u8 || byte == 36_u8 ||
+      byte == 38_u8 || byte == 45_u8 || byte == 47_u8 || byte == 46_u8 ||
+      byte == 92_u8
   end
 
   private def next_is_letter?(index : Int32) : Bool
@@ -375,50 +811,77 @@ pub class LineTokenizer
     (byte >= 65_u8 && byte <= 90_u8) || (byte >= 97_u8 && byte <= 122_u8)
   end
 
-  # A possible key needs a digit and at least the minimum length; a plain
-  # word fails both, so the key regex is not run for it.
-  private def possible_key_possible? : Bool
-    offset = @scanner.offset
-    return false if offset >= @line.bytesize
-    first = @line.byte_at(offset)
-    return false unless ascii_letter?(first) || (first >= 48_u8 && first <= 57_u8)
-    index = offset
-    digits = 0
-    length = 0
-    limit = @line.bytesize
-    while index < limit
-      byte = @line.byte_at(index)
-      if ascii_letter?(byte) || (byte >= 48_u8 && byte <= 57_u8) || byte == 43_u8 || byte == 47_u8 || byte == 45_u8 || byte == 95_u8 || byte == 61_u8
-        digits = digits + 1 if byte >= 48_u8 && byte <= 57_u8
-        length = length + 1
-        index = index + 1
-      else
-        break
-      end
-    end
-    digits > 0 && length >= @config.key_minimum_length
-  end
-
   private def skip_key_heuristically : Bool
     return false unless @skip_key
-    return false if @scanner.eos?
-    return false unless possible_key_possible?
-    found = POSSIBLE_KEY_RE.match_at(@line, @scanner.offset)
-    return false if found.nil?
-    finish = found.byte_end(0)
+    offset = @scanner.offset
+    limit = @line.bytesize
+    return false if offset >= limit
+    first = @line.byte_at(offset)
+    return false unless letter_byte?(first) || digit_byte?(first)
+
+    finish = offset
+    while finish < limit && key_char?(@line.byte_at(finish))
+      finish = finish + 1
+    end
+    while finish < limit && @line.byte_at(finish) == 61_u8 # '='
+      finish = finish + 1
+    end
+
+    length = finish - offset
+    return false if length < @config.key_minimum_length
+    return false unless three_chunk?(offset, finish)
     return false if next_is_alnum?(finish)
-    possible = found[0]
-    return false unless key?(possible)
+
+    if length > 200
+      @scanner.offset = finish
+      return true
+    end
+
+    possible = @line[offset, length]
+    return false unless possible.matches?(min_alpha_re)
+    return false unless @bayes.key?(possible)
     @scanner.offset = finish
     true
   end
 
-  private def key?(possible_key : String) : Bool
-    return false if possible_key.size < @config.key_minimum_length
-    # A very long run is base64 by the time we get here.
-    return true if possible_key.size > 200
-    return false unless possible_key.matches?(min_alpha_re)
-    @bayes.key?(possible_key)
+  # The key charset: letters, digits and - _ / +.
+  private def key_char?(byte : UInt8) : Bool
+    letter_byte?(byte) || digit_byte?(byte) ||
+      byte == 45_u8 || byte == 95_u8 || byte == 47_u8 || byte == 43_u8
+  end
+
+  # THREE_CHUNK: alpha, digit, alpha — or digit, alpha, digit.
+  private def three_chunk?(offset : Int32, stop : Int32) : Bool
+    first = @line.byte_at(offset)
+    if letter_byte?(first)
+      seen_digit = false
+      index = offset
+      while index < stop
+        byte = @line.byte_at(index)
+        if digit_byte?(byte)
+          seen_digit = true
+        elsif seen_digit && letter_byte?(byte)
+          return true
+        end
+        index = index + 1
+      end
+      false
+    elsif digit_byte?(first)
+      seen_letter = false
+      index = offset
+      while index < stop
+        byte = @line.byte_at(index)
+        if letter_byte?(byte)
+          seen_letter = true
+        elsif seen_letter && digit_byte?(byte)
+          return true
+        end
+        index = index + 1
+      end
+      false
+    else
+      false
+    end
   end
 
   private def min_alpha_re : Regex
@@ -541,7 +1004,7 @@ pub class LineTokenizer
   private def skip_and_track_disable : Bool
     return false if @disabled
     return false unless current_byte == 115_u8 # 's'
-    return false if @scanner.skip(SPELLR_DISABLE_RE).nil?
+    return false unless skip_literal("spellr:disable")
     @disabled = true
     true
   end
@@ -549,7 +1012,7 @@ pub class LineTokenizer
   private def skip_and_track_enable : Bool
     return false unless @disabled
     return false unless current_byte == 115_u8 # 's'
-    return false if @scanner.skip(SPELLR_ENABLE_RE).nil?
+    return false unless skip_literal("spellr:enable")
     @disabled = false
     true
   end
