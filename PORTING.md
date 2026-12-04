@@ -15,7 +15,30 @@ line are meant to match; where the languages differ, this file says so.
 | RSpec specs | `spellr/*_test.iyi`, run by `iyi test` |
 | `Gemfile`, `spellr.gemspec`, `Rakefile` | `iyi.mod`, `Makefile` |
 
-The wordlists and the classifier data are copied unchanged.
+The wordlists and the classifier data are copied unchanged, then compressed
+into the binary by `bin/embed` (see below). `AGENTS.md` has the working
+notes for agents.
+
+## Build and data
+
+`make build` compiles with `--release` (`-O3`). `make debug` builds `-O0`
+for iteration; it is several times slower at run time, so benchmarks use the
+release binary.
+
+The wordlists (`wordlists/**/*.txt`), the classifier data
+(`spellr/key_tuner/data.yml`) and the default config
+(`spellr/default_config.yml`) are compressed with zstd by `bin/embed` and
+compiled into the binary by `read_file` macros in `spellr/embedded.iyi`.
+The `.zst` files are build inputs and are checked in: a normal build needs
+iyi, not `zstd`. After changing one of those data files, run `make embed`
+and rebuild; otherwise the binary keeps the old copy.
+
+`spellr/paths.iyi` reads the embedded copy for those bundled paths. Project
+wordlists and the project's `.spellr.yml` still come from disk, and
+`SPELLR_LIB` points at an external tree (the directory holding `wordlists/`
+and `spellr/`) and takes precedence over the embedded data. Embedding costs
+about 15 ms of zstd decoding at startup and grows the release binary from
+1.2 MB to 2.0 MB; the data itself is 3.5 MB uncompressed.
 
 ## Differences the language forced
 
@@ -38,10 +61,11 @@ The wordlists and the classifier data are copied unchanged.
   counter; the per-file reports come back over a channel and are merged in
   file order, so the result matches `--no-parallel`. A report carries only
   strings and counters, which iyi's `Share` rule allows across a
-  `spawn(unit: :new)`. The pool is capped at four workers — more duplicated
-  the wordlists and classifier faster than they helped — and trees under 64
-  files stay serial to avoid paying for workers at all. `--interactive` is
-  still refused with `--parallel`, as in Ruby. std's `Math.exp` reads a
+  `spawn(unit: :new)`. The pool is capped at four workers; more workers
+  duplicated the wordlists and classifier faster than they saved. Trees
+  under 64 files stay serial to avoid paying for workers at all.
+  `--interactive` is still refused with `--parallel`, as in Ruby.
+  std's `Math.exp` reads a
   module-level table the reach rule refuses, so the classifier uses a local
   table-free `exp` (`spellr/key_tuner/exp.iyi`).
 * **Interactive mode reads lines, not keystrokes.** iyi's prelude offers

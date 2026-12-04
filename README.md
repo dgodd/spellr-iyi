@@ -19,7 +19,8 @@ rewritten in [iyi](https://iyi.dev) 0.22.0. It is inspired by
    `key_heuristic_weight` [configuration](#configuration) option.
 4. It comes with wordlists for built-in commands in some common programming
    languages, and recognizes hashbangs.
-5. Configure whether you want US, AU, CA, or GB English (or all of them).
+5. Configure whether you want US, AU, CA, GB, GBs, or GBz English (or all of
+   them).
 6. It checks directories recursively, obeying `.gitignore`.
 7. It is easy to add terms to wordlists.
 8. It is easy to integrate with CI pipelines.
@@ -64,7 +65,8 @@ $ make check      # iyi check spellr.iyi
 
 The wordlists, classifier data and default config are compiled into the
 binary, compressed with zstd, so `spellr-bin` can be copied on its own and
-needs nothing beside it. After changing one of those files, run `make embed`
+needs nothing beside it. The `.zst` blobs are checked in, so a normal build
+needs iyi but not `zstd`. After changing one of those files, run `make embed`
 (which needs the `zstd` CLI) and rebuild.
 
 `SPELLR_LIB` overrides the embedded copy with an external tree — the
@@ -73,6 +75,9 @@ directory holding `wordlists/` and `spellr/`:
 ```bash
 $ SPELLR_LIB=/path/to/spellr-iyi ./spellr-bin
 ```
+
+Project wordlists (`.spellr_wordlists/`) and the project's `.spellr.yml`
+still come from the project being checked, not from the binary.
 
 ### With Docker
 
@@ -93,6 +98,8 @@ $ spellr-bin --interactive # run the spell checker interactively
 $ spellr-bin --wordlist  # output all words that fail in spellr wordlist format
 $ spellr-bin --quiet     # suppress all output
 $ spellr-bin --autocorrect # for if you're feeling lucky
+$ spellr-bin --parallel    # scan files in parallel (the default)
+$ spellr-bin --no-parallel
 ```
 
 To check a single file or subset of files, add paths or globs:
@@ -139,10 +146,10 @@ excludes:
 Then output the existing words that fail the default dictionaries:
 
 ```bash
-$ spellr-bin --wordlist > .spellr-wordlists/english.txt
+$ spellr-bin --wordlist > .spellr_wordlists/english.txt
 ```
 
-Open `.spellr-wordlists/english.txt` and remove those lines that look like
+Open `.spellr_wordlists/english.txt` and remove those lines that look like
 typos or mistakes, leaving the file in ascii order.
 
 Now run the interactive spell checker:
@@ -244,7 +251,7 @@ Also within this file are language definitions:
 ```yml
 languages:
   english: # this must match the name of the file in wordlists/
-    locale: # US, AU, CA, or GB
+    locale: # US, AU, CA, GB, GBs, or GBz
       - US
       - AU
   ruby:
@@ -286,7 +293,7 @@ $ spellr-bin --suppress-file-rules .git/COMMIT_EDITMSG
 ## Performance
 
 The compiled binary is much faster than the Ruby 0.12.0 gem on the same
-corpus. On the Ruby repository's own 95 files a release build takes about
+corpus. On the Ruby repository's own 94 files a release build takes about
 0.04 s, against 0.20 s for Ruby with `--no-parallel` and 0.22 s with its
 parallel worker pool. On 300 synthetic source files it takes about 0.05 s,
 against 0.41 s for Ruby sequential and 0.26 s for Ruby's parallel run; on
@@ -316,16 +323,18 @@ serial because each worker loads its own wordlists (see `PORTING.md`).
 ## Development
 
 ```bash
-$ make test    # iyi test
-$ make check   # iyi check spellr.iyi
-$ make build
+$ make test             # iyi test
+$ make check            # iyi check spellr.iyi
+$ make build            # release binary
+$ make embed            # regenerate embedded data after a wordlist change
+$ ./spellr-bin --quiet  # the repository checks itself
 ```
 
 The tests live beside the modules as `*_test.iyi`. `iyi test` runs every
 one, half as many at once as there are cores.
 
-`PORTING.md` records the places where iyi differs from Ruby and what that
-cost this port.
+`AGENTS.md` has the working notes for agents; `PORTING.md` records the
+places where iyi differs from Ruby and what that cost this port.
 
 ## Contributing
 

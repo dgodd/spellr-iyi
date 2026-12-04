@@ -50,6 +50,7 @@ desaturate
 dict
 diffable
 diffs
+dirs
 docker
 dockerfile
 dockerhub
@@ -74,6 +75,7 @@ exitstatus
 ext
 filename
 filenames
+fmt
 foo
 forall
 gemfile
@@ -128,6 +130,7 @@ localhost
 logstash
 lookahead
 lookaround
+lorem
 lstripped
 mailto
 makefile
@@ -143,6 +146,7 @@ merchantability
 mkdir
 multibyte
 multiline
+mutex
 newline
 newlines
 noninfringement
