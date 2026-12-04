@@ -1,3 +1,4 @@
+aarch
 abc
 addable
 aeio
@@ -44,6 +45,7 @@ ctrl
 customisations
 cwd
 cyclomatic
+czf
 damerau
 def
 desaturate
@@ -132,6 +134,7 @@ lookahead
 lookaround
 lorem
 lstripped
+macos
 mailto
 makefile
 marketplacer
@@ -177,6 +180,7 @@ rubocop
 rubygems
 rvm
 scss
+sdk
 sendgrid
 sftp
 shelljoin
