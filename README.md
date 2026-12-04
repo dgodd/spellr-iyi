@@ -57,13 +57,18 @@ Or:
 ```bash
 $ make build      # iyi build --release
 $ make debug      # iyi build (unoptimized)
+$ make embed      # regenerate the embedded zstd blobs
 $ make test       # iyi test
 $ make check      # iyi check spellr.iyi
 ```
 
-The generated binary needs `wordlists/` and `spellr/key_tuner/data.yml`
-beside the source tree. If you move the binary, point `SPELLR_LIB` at the
-tree's root:
+The wordlists, classifier data and default config are compiled into the
+binary, compressed with zstd, so `spellr-bin` can be copied on its own and
+needs nothing beside it. After changing one of those files, run `make embed`
+(which needs the `zstd` CLI) and rebuild.
+
+`SPELLR_LIB` overrides the embedded copy with an external tree — the
+directory holding `wordlists/` and `spellr/`:
 
 ```bash
 $ SPELLR_LIB=/path/to/spellr-iyi ./spellr-bin
@@ -282,11 +287,14 @@ $ spellr-bin --suppress-file-rules .git/COMMIT_EDITMSG
 
 The compiled binary is much faster than the Ruby 0.12.0 gem on the same
 corpus. On the Ruby repository's own 95 files a release build takes about
-0.03 s, against 0.20 s for Ruby with `--no-parallel` and 0.22 s with its
-parallel worker pool. On 300 synthetic source files it takes about 0.03 s,
+0.04 s, against 0.20 s for Ruby with `--no-parallel` and 0.22 s with its
+parallel worker pool. On 300 synthetic source files it takes about 0.05 s,
 against 0.41 s for Ruby sequential and 0.26 s for Ruby's parallel run; on
-1,200 synthetic files, about 0.08 s against 1.32 s and 0.46 s. Measured on
+1,200 synthetic files, about 0.09 s against 1.32 s and 0.46 s. Measured on
 macOS arm64 with the page cache warm, iyi 0.22.0, built with `--release`.
+
+The bundled wordlists are embedded as zstd blobs; decoding them costs
+about 15 ms at startup, and that is included in the numbers above.
 
 What got it there:
 

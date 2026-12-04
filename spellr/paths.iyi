@@ -1,12 +1,43 @@
-# Where the installed wordlists and classifier data live.
+# Where the bundled data comes from: compiled into the binary by default,
+# or an external tree when `SPELLR_LIB` is set.
 module spellr/paths
 
-# `SPELLR_LIB` lets a binary built here find a tree moved somewhere else;
-# otherwise this is the tree the program was compiled in.
+import std/file
+import spellr/embedded::{embedded_data, embedded_exists?}
+
+# `SPELLR_LIB` points at a tree holding `wordlists/` and `spellr/`; without
+# it the data compiled in is used.
 pub def library_root : String
   configured = Program.env("SPELLR_LIB")
   return configured unless configured.nil?
   __DIR__ + "/.."
+end
+
+# A bundled path reads the copy in the binary. Anything else (a project
+# wordlist, a user config) is read from disk.
+pub def read_data(path : String) : String?
+  if name = bundled_name(path)
+    if data = embedded_data(name)
+      return data
+    end
+  end
+  return ::File.read(path) if ::File.exists?(path)
+  nil
+end
+
+pub def available?(path : String) : Bool
+  if name = bundled_name(path)
+    return true if embedded_exists?(name)
+  end
+  ::File.exists?(path)
+end
+
+private def bundled_name(path : String) : String?
+  return nil unless Program.env("SPELLR_LIB").nil?
+  root = library_root
+  prefix = root + "/"
+  return nil unless path.starts_with?(prefix)
+  path[prefix.bytesize, path.bytesize - prefix.bytesize]
 end
 
 pub def wordlist_path(name : String) : String

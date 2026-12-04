@@ -1,0 +1,65 @@
+# Bundled data, compressed with zstd and compiled into the binary. The
+# `.zst` files beside each source file are the build inputs; `bin/embed`
+# makes them. Keeping the data here means a moved `spellr-bin` needs no
+# wordlists beside it.
+module spellr/embedded
+
+import std/zstd::{Zstd, ZstdError}
+
+private macro blob(path)
+  {{ read_file(path) }}
+end
+
+# The decompressed contents of a bundled file, or nil for a name this
+# build does not carry.
+pub def embedded_data(name : String) : String?
+  compressed = compressed(name)
+  return nil if compressed.nil?
+  case Zstd.decompress(compressed)
+  in String    then it
+  in ZstdError then nil
+  end
+end
+
+# Whether the name is bundled, without decompressing it.
+pub def embedded_exists?(name : String) : Bool
+  !compressed(name).nil?
+end
+
+private def compressed(name : String) : String?
+  if name == "wordlists/css.txt"
+    blob("wordlists/css.txt.zst")
+  elsif name == "wordlists/dockerfile.txt"
+    blob("wordlists/dockerfile.txt.zst")
+  elsif name == "wordlists/english.txt"
+    blob("wordlists/english.txt.zst")
+  elsif name == "wordlists/html.txt"
+    blob("wordlists/html.txt.zst")
+  elsif name == "wordlists/javascript.txt"
+    blob("wordlists/javascript.txt.zst")
+  elsif name == "wordlists/ruby.txt"
+    blob("wordlists/ruby.txt.zst")
+  elsif name == "wordlists/shell.txt"
+    blob("wordlists/shell.txt.zst")
+  elsif name == "wordlists/spellr.txt"
+    blob("wordlists/spellr.txt.zst")
+  elsif name == "wordlists/english/AU.txt"
+    blob("wordlists/english/AU.txt.zst")
+  elsif name == "wordlists/english/CA.txt"
+    blob("wordlists/english/CA.txt.zst")
+  elsif name == "wordlists/english/GB.txt"
+    blob("wordlists/english/GB.txt.zst")
+  elsif name == "wordlists/english/GBs.txt"
+    blob("wordlists/english/GBs.txt.zst")
+  elsif name == "wordlists/english/GBz.txt"
+    blob("wordlists/english/GBz.txt.zst")
+  elsif name == "wordlists/english/US.txt"
+    blob("wordlists/english/US.txt.zst")
+  elsif name == "spellr/default_config.yml"
+    blob("spellr/default_config.yml.zst")
+  elsif name == "spellr/key_tuner/data.yml"
+    blob("spellr/key_tuner/data.yml.zst")
+  else
+    nil
+  end
+end

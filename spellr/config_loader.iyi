@@ -2,6 +2,7 @@
 module spellr/config_loader
 
 import std/yaml::{YAML, Any}
+import spellr/paths::{read_data}
 
 pub class ConfigLoader
   getter config_file : String
@@ -36,8 +37,9 @@ pub class ConfigLoader
   end
 
   private def load_yaml(path : String) : Any?
-    return nil unless ::File.exists?(path)
-    YAML.parse?(::File.read(path))
+    text = read_data(path)
+    return nil if text.nil?
+    YAML.parse?(text)
   end
 
   # Project wins over default; hashes merge key by key and arrays union, as

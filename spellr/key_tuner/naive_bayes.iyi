@@ -6,7 +6,7 @@ module spellr/key_tuner/naive_bayes
 import std/yaml::{YAML}
 import spellr/key_tuner/possible_key::{PossibleKey}
 import spellr/key_tuner/stats::*
-import spellr/paths::{classifier_data_path}
+import spellr/paths::{classifier_data_path, read_data}
 
 pub struct FeatureStats
   getter standard_deviation : Float64
@@ -30,8 +30,11 @@ pub class NaiveBayes
     @cache = {} of String => Bool
     @heuristic_weight = 10.0 ** heuristic_weight
     source = path || classifier_data_path
-
-    document = YAML.parse(::File.read(source))
+    text = read_data(source)
+    if text.nil?
+      raise "cannot read #{source}"
+    end
+    document = YAML.parse(text)
     @num_classes = document[":num_classes"].as_i.to_i32
     @classes = document[":classes"].as_a.map(&.as_s)
     @features = document[":features"].as_a.map(&.as_s)

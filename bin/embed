@@ -1,0 +1,10 @@
+#!/bin/sh
+# Regenerate the zstd blobs embedded in the binary. Requires the `zstd` CLI.
+set -eu
+cd "$(dirname "$0")/.."
+for f in wordlists/*.txt wordlists/english/*.txt spellr/default_config.yml spellr/key_tuner/data.yml; do
+  case "$f" in
+    *.LICENSE.txt) continue ;;
+  esac
+  zstd -19 -q -f "$f" -o "$f.zst"
+done

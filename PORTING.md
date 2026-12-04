@@ -59,6 +59,7 @@ The wordlists and the classifier data are copied unchanged.
 
 ## Running it somewhere else
 
-The wordlists and classifier data are found beside the source at compile
-time. A binary moved away from this tree needs `SPELLR_LIB` pointed at the
-tree's root (the directory holding `wordlists/` and `spellr/`).
+The wordlists, classifier data and default config are compiled into the
+binary, zstd-compressed by `bin/embed`, so a moved `spellr-bin` needs no
+files beside it. `SPELLR_LIB` still points at an external tree (the
+directory holding `wordlists/` and `spellr/`) and wins when set.

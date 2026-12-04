@@ -21,6 +21,7 @@ baz
 bcdfghjklmnpqrstvwxyz
 behaviour
 beihang
+blob
 bool
 bundler
 bytesize
@@ -239,3 +240,5 @@ yaml
 yardoc
 yml
 zsh
+zst
+zstd

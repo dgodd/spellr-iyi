@@ -10,6 +10,7 @@ module spellr/wordlist
 import std/text
 import std/dir::{Dir}
 import spellr/normalize::{spellr_normalize}
+import spellr/paths::{read_data, available?}
 
 pub class Wordlist
   getter path : String
@@ -114,7 +115,7 @@ pub class Wordlist
   def exist? : Bool
     cached = @exist
     return cached unless cached.nil?
-    value = ::File.exists?(@path)
+    value = available?(@path)
     @exist = value
     value
   end
@@ -150,9 +151,9 @@ pub class Wordlist
   private def ensure_flat : String?
     cached = @flat
     return cached unless cached.nil?
-    return nil unless exist?
 
-    flat = ::File.read(@path)
+    flat = read_data(@path)
+    return nil if flat.nil?
     offsets = [] of Int32
     if flat.bytesize > 0
       offsets << 0

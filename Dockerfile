@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS build
 
 RUN apt-get update && \
   apt-get install -y --no-install-recommends curl ca-certificates && \
@@ -7,7 +7,10 @@ RUN apt-get update && \
 
 COPY . /spellr
 WORKDIR /spellr
-RUN /root/.local/bin/iyi build spellr.iyi -o /usr/local/bin/spellr
+RUN /root/.local/bin/iyi build --release spellr.iyi -o /spellr-bin
+
+FROM debian:bookworm-slim
+COPY --from=build /spellr-bin /usr/local/bin/spellr
 
 WORKDIR /app
 ENTRYPOINT ["/usr/local/bin/spellr"]
