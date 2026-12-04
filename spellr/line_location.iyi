@@ -1,0 +1,23 @@
+# Where in a file a token's line begins.
+module spellr/line_location
+
+import spellr/file::{File}
+
+pub class LineLocation
+  getter file : File
+  getter line_number : Int32
+  getter char_offset : Int32
+  getter byte_offset : Int32
+
+  def initialize(
+    @file : File = File.placeholder,
+    @line_number : Int32 = 1,
+    @char_offset : Int32 = 0,
+    @byte_offset : Int32 = 0,
+  )
+  end
+
+  def to_s : String
+    "#{@file.relative_path}:#{@line_number}"
+  end
+end

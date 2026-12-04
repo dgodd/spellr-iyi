@@ -1,0 +1,6 @@
+/spellr-bin
+/spellr-bin.dwarf
+/tmp/
+.coverage
+*.iyimod
+.DS_Store

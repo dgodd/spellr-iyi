@@ -1,0 +1,26 @@
+# Where the installed wordlists and classifier data live.
+module spellr/paths
+
+# `SPELLR_LIB` lets a binary built here find a tree moved somewhere else;
+# otherwise this is the tree the program was compiled in.
+pub def library_root : String
+  configured = Program.env("SPELLR_LIB")
+  return configured unless configured.nil?
+  __DIR__ + "/.."
+end
+
+pub def wordlist_path(name : String) : String
+  library_root + "/wordlists/" + name + ".txt"
+end
+
+pub def locale_wordlist_path(name : String, locale : String) : String
+  library_root + "/wordlists/" + name + "/" + locale + ".txt"
+end
+
+pub def default_config_path : String
+  library_root + "/spellr/default_config.yml"
+end
+
+pub def classifier_data_path : String
+  library_root + "/spellr/key_tuner/data.yml"
+end

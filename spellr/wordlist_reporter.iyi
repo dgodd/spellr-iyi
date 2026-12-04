@@ -1,0 +1,27 @@
+# The unmatched words, sorted, in the format a wordlist file takes.
+module spellr/wordlist_reporter
+
+import std/text
+import spellr/base_reporter::{BaseReporter}
+import spellr/output::{Output}
+import spellr/config::{Config}
+import spellr/token::{Token}
+
+pub class WordlistReporter < BaseReporter
+  @words : Hash(String, Bool)
+
+  def initialize(output : Output, config : Config)
+    super(output, config)
+    @words = {} of String => Bool
+  end
+
+  def finish : Nil
+    return if @words.empty?
+    puts(@words.keys.sorted.join("\n"))
+  end
+
+  def call(token : Token) : Token?
+    @words[token.normalized] = true
+    nil
+  end
+end

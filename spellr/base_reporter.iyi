@@ -1,0 +1,58 @@
+# What every reporter shares: an output, its counters, and the shape of a
+# report. `call` answers a token when the file must be checked again from
+# there (after an edit), or nil to carry on.
+module spellr/base_reporter
+
+import spellr/output::{Output}
+import spellr/token::{Token}
+import spellr/config::{Config}
+import spellr/string_format::{aqua, pluralize}
+
+pub class BaseReporter
+  getter output : Output
+  getter config : Config
+
+  def initialize(@output : Output, @config : Config)
+  end
+
+  def finish : Nil
+    nil
+  end
+
+  def call(token : Token) : Token?
+    puts("#{aqua token.location.to_s} #{token.highlight.strip}")
+    nil
+  end
+
+  def increment(counter : String) : Nil
+    @output.increment(counter)
+  end
+
+  def puts(text : String) : Nil
+    @output.puts(text)
+  end
+
+  def print(text : String) : Nil
+    @output.print(text)
+  end
+
+  def warn(text : String) : Nil
+    @output.warn(text)
+  end
+
+  def exit_code : Int32
+    @output.exit_code
+  end
+
+  def counts : Hash(String, Int32)
+    @output.counts
+  end
+
+  def print_count(stat : String, noun : String, verb : String, hide_zero : Bool = false) : Nil
+    print_value(counts[stat], noun, verb, hide_zero)
+  end
+
+  def print_value(value : Int32, noun : String, verb : String, hide_zero : Bool = false) : Nil
+    warn("#{pluralize(noun, value)} #{verb}") if !hide_zero || value > 0
+  end
+end

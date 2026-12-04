@@ -1,0 +1,121 @@
+# A sorted list of words, in a file, with a binary-search membership test.
+module spellr/wordlist
+
+import std/text
+import std/dir::{Dir}
+import spellr/normalize::{spellr_normalize}
+
+pub class Wordlist
+  getter path : String
+  getter name : String
+
+  @words : Array(String)?
+  @membership : Hash(String, Bool)
+
+  def initialize(path : String, name : String? = nil)
+    @path = path
+    @name = name || path
+    @words = nil
+    @membership = {} of String => Bool
+  end
+
+  def words : Array(String)
+    @words ||= begin
+      if exist?
+        ::File.read(@path).lines
+      else
+        [] of String
+      end
+    end
+  end
+
+  def to_a : Array(String)
+    words
+  end
+
+  def each(&block : String -> Nil) : Nil
+    words.each(&block)
+  end
+
+  def size : Int32
+    words.size
+  end
+
+  # Normalisation happens here, so a wordlist answers about `BAR` as it
+  # would about `bar`, and the answer is cached per term.
+  def includes?(term : String) : Bool
+    normalized = spellr_normalize(term)
+    cached = @membership[normalized]?
+    return cached unless cached.nil?
+
+    answer = binary_search(normalized) >= 0
+    @membership[normalized] = answer
+    answer
+  end
+
+  def <<(term : String) : Wordlist
+    normalized = spellr_normalize(term)
+    touch
+    @membership[normalized] = true
+    insert_sorted(normalized)
+    write(words)
+    self
+  end
+
+  def exist? : Bool
+    ::File.exists?(@path)
+  end
+
+  def touch : Nil
+    return if exist?
+    Dir.mkdir_p(parent_dir)
+    write([] of String)
+  end
+
+  def write(entries : Array(String)) : Nil
+    return ::File.write(@path, "") if entries.empty?
+    ::File.write(@path, entries.join("\n") + "\n")
+  end
+
+  def clear_cache : Nil
+    @words = nil
+    @membership = {} of String => Bool
+  end
+
+  private def parent_dir : String
+    at = @path.rindex('/')
+    at ? @path[0, at] : "."
+  end
+
+  private def binary_search(term : String) : Int32
+    entries = words
+    low = 0
+    high = entries.size - 1
+    while low <= high
+      middle = (low + high) // 2
+      candidate = entries[middle]
+      return middle if candidate == term
+      if candidate < term
+        low = middle + 1
+      else
+        high = middle - 1
+      end
+    end
+    -1
+  end
+
+  private def insert_sorted(term : String) : Nil
+    entries = words
+    result = [] of String
+    inserted = false
+    entries.each do |entry|
+      if !inserted && term < entry
+        result << term
+        inserted = true
+      end
+      result << entry
+    end
+    result << term unless inserted
+    @words = result
+  end
+end

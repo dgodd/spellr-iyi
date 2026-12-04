@@ -1,0 +1,36 @@
+module spellr/suggester_test
+
+import spellr/token::{Token}
+import spellr/wordlist::{Wordlist}
+import spellr/paths::{wordlist_path}
+import spellr/suggester::{suggestions}
+
+def english : Array(Wordlist)
+  [Wordlist.new(wordlist_path("english"))]
+end
+
+test "provides suggestions" do
+  assert_eq ["unworded", "unworked", "unwormed", "unwork", "unworn"], suggestions(Token.new("unword"), english)
+end
+
+test "follows the word's case" do
+  assert_eq ["UNWORDED", "UNWORKED", "UNWORMED", "UNWORK", "UNWORN"], suggestions(Token.new("UNWORD"), english)
+  assert_eq ["Unworded", "Unworked", "Unwormed", "Unwork", "Unworn"], suggestions(Token.new("Unword"), english)
+  assert_eq ["unworded", "unworked", "unwormed", "unwork", "unworn"], suggestions(Token.new("UnWord"), english)
+end
+
+test "narrows by edit distance" do
+  assert_eq ["dollar", "dola"], suggestions(Token.new("dolar"), english)
+  assert_eq ["foal", "foam", "fola"], suggestions(Token.new("foa"), english)
+  assert_eq ["acne"], suggestions(Token.new("acn"), english)
+  assert_eq ["donor"], suggestions(Token.new("donoore"), english)
+  assert_eq ["antechapel"], suggestions(Token.new("antoeuheapl"), english)
+  assert_eq ["doles", "dollars", "dolores"], suggestions(Token.new("dolares"), english)
+  assert_eq ["ament", "armet"], suggestions(Token.new("amet"), english)
+  assert_eq ["hello"], suggestions(Token.new("hellooo"), english)
+end
+
+test "returns nothing when nothing is close" do
+  assert_eq [] of String, suggestions(Token.new("thiswordisoutsidethethreshould"), english)
+  assert_eq [] of String, suggestions(Token.new("thisisanimpossibleword"), english)
+end

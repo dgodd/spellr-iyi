@@ -1,0 +1,71 @@
+# Merge the bundled defaults with the project's `.spellr.yml`.
+module spellr/config_loader
+
+import std/yaml::{YAML, Any}
+
+pub class ConfigLoader
+  getter config_file : String
+
+  @default_file : String
+  @config : Any?
+
+  def initialize(@config_file : String, @default_file : String)
+    @config = nil
+  end
+
+  def get(key : String) : Any?
+    ensure_loaded
+    loaded = @config
+    return nil if loaded.nil?
+    loaded[key]?
+  end
+
+  private def ensure_loaded : Nil
+    return unless @config.nil?
+    defaults = load_yaml(@default_file)
+    project = load_yaml(@config_file)
+    @config = if defaults && project
+                merge(defaults, project)
+              elsif project
+                project
+              elsif defaults
+                defaults
+              else
+                Any.new({} of Any => Any)
+              end
+  end
+
+  private def load_yaml(path : String) : Any?
+    return nil unless ::File.exists?(path)
+    YAML.parse?(::File.read(path))
+  end
+
+  # Project wins over default; hashes merge key by key and arrays union, as
+  # the Ruby original did.
+  private def merge(default : Any, project : Any) : Any
+    default_hash = default.as_h?
+    project_hash = project.as_h?
+    default_array = default.as_a?
+    project_array = project.as_a?
+
+    if default_hash && project_hash
+      result = default_hash.dup
+      project_hash.each do |key, value|
+        if existing = result[key]?
+          result[key] = merge(existing, value)
+        else
+          result[key] = value
+        end
+      end
+      Any.new(result)
+    elsif default_array && project_array
+      result = [] of Any
+      (default_array + project_array).each do |value|
+        result << value unless result.any? { |existing| existing == value }
+      end
+      Any.new(result)
+    else
+      project
+    end
+  end
+end

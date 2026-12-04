@@ -1,0 +1,88 @@
+# One word found by the tokenizer, and where it sits.
+module spellr/token
+
+import std/text
+import spellr/column_location::{ColumnLocation}
+import spellr/normalize::{spellr_normalize}
+import spellr/string_format::{red}
+
+# The transformation a suggestion takes to look like the word it replaces.
+pub enum CaseMethod
+  Downcase
+  Upcase
+  Capitalize
+  Itself
+end
+
+pub class Token
+  getter text : String
+  getter location : ColumnLocation
+  getter line_text : String
+  getter replacement : String?
+
+  def initialize(
+    text : String,
+    location : ColumnLocation? = nil,
+    line_text : String? = nil,
+  )
+    @text = text
+    @location = location || ColumnLocation.new
+    @line_text = line_text || text
+    @replacement = nil
+  end
+
+  def line_text=(new_line : String) : String
+    @line_text = new_line
+  end
+
+  def normalized : String
+    spellr_normalize(@text)
+  end
+
+  # The line with this token's occurrence picked out in red.
+  def highlight : String
+    start = @location.byte_offset
+    len = @text.bytesize
+    before = @line_text[0, start]
+    picked = @line_text[start, len]
+    after = @line_text[start + len, @line_text.bytesize - start - len]
+    "#{before}#{red picked}#{after}"
+  end
+
+  def replace(replacement : String) : Nil
+    @replacement = replacement
+    @location.file.insert(replacement, @location.absolute_byte_offset, @text.bytesize)
+  end
+
+  def coordinates : Tuple(Int32, Int32)
+    @location.coordinates
+  end
+
+  def case_method : CaseMethod
+    chars = @text.chars
+    return CaseMethod::Itself if chars.empty?
+    if chars.all? { |c| c.ascii_lowercase? }
+      CaseMethod::Downcase
+    elsif chars.all? { |c| c.ascii_uppercase? }
+      CaseMethod::Upcase
+    elsif chars[0].ascii_uppercase? && chars[1, chars.size - 1].all? { |c| c.ascii_lowercase? }
+      CaseMethod::Capitalize
+    else
+      CaseMethod::Itself
+    end
+  end
+
+  # A dictionary word dressed in this token's case.
+  def apply_case(word : String) : String
+    case case_method
+    in CaseMethod::Downcase   then word.downcase
+    in CaseMethod::Upcase     then word.upcase
+    in CaseMethod::Capitalize then word.capitalize
+    in CaseMethod::Itself     then word
+    end
+  end
+
+  def to_s : String
+    @text
+  end
+end

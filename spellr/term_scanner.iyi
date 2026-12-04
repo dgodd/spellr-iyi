@@ -1,0 +1,119 @@
+# Find one word at the start of a string. This replaces the original's
+# four-word regex union: iyi refuses the lookaround and backreferences the
+# possessive and acronym boundaries were written with, so the same rules
+# are spelled out here.
+#
+# The rules, in the order the union tried them:
+#   * TitleCase: an upper-case letter and one or more lower-case ones, then
+#     apostrophe groups, except a group that is just `'s`.
+#   * ALLCAPS: an upper-case run and apostrophe groups, except a group that
+#     is just `'S`; a run followed by lower case gives up its last letter to
+#     the next word, so `HTTParty` is `HTT` and `Party` — unless that letter
+#     is the plural `s`, so `DVDs` is `DVD`.
+#   * lowercase: a lower-case run, then apostrophe groups, except `'s`.
+#   * uncased: a run of letters that are neither upper nor lower.
+module spellr/term_scanner
+
+import std/text
+import std/unicode::{Unicode}
+
+pub def scan(text : String) : Tuple(String, Int32)?
+  chars = text.chars
+  return nil if chars.empty?
+
+  first = chars[0]
+  if Unicode.uppercase?(first)
+    if chars.size > 1 && Unicode.lowercase?(chars[1])
+      return build(chars, scan_title(chars))
+    end
+    return build(chars, scan_upper(chars))
+  elsif Unicode.lowercase?(first)
+    return build(chars, scan_lower(chars))
+  elsif other_letter?(first)
+    return build(chars, scan_other(chars))
+  end
+  nil
+end
+
+private def other_letter?(char : Char) : Bool
+  Unicode.letter?(char) && !Unicode.lowercase?(char) && !Unicode.uppercase?(char)
+end
+
+private def apostrophe?(char : Char) : Bool
+  char == '\'' || char == '’'
+end
+
+private def scan_lower(chars : Array(Char)) : Int32
+  index = 0
+  while index < chars.size && Unicode.lowercase?(chars[index])
+    index = index + 1
+  end
+  apostrophe_groups(chars, index, true)
+end
+
+private def scan_title(chars : Array(Char)) : Int32
+  index = 1
+  while index < chars.size && Unicode.lowercase?(chars[index])
+    index = index + 1
+  end
+  apostrophe_groups(chars, index, true)
+end
+
+private def scan_upper(chars : Array(Char)) : Int32
+  index = 0
+  while index < chars.size && Unicode.uppercase?(chars[index])
+    index = index + 1
+  end
+  run_end = index
+  index = apostrophe_groups(chars, index, false)
+
+  if index < chars.size && Unicode.lowercase?(chars[index])
+    plural = chars[index] == 's' && (index + 1 >= chars.size || !Unicode.lowercase?(chars[index + 1]))
+    unless plural
+      if index == run_end
+        index = index - 1 if index > 1
+      else
+        index = run_end
+      end
+    end
+  end
+  index
+end
+
+private def scan_other(chars : Array(Char)) : Int32
+  index = 0
+  while index < chars.size && other_letter?(chars[index])
+    index = index + 1
+  end
+  index
+end
+
+private def apostrophe_groups(chars : Array(Char), from : Int32, lower : Bool) : Int32
+  index = from
+  loop do
+    break if index >= chars.size || !apostrophe?(chars[index])
+    start = index + 1
+    stop = start
+    while stop < chars.size && (lower ? Unicode.lowercase?(chars[stop]) : Unicode.uppercase?(chars[stop]))
+      stop = stop + 1
+    end
+    break if stop == start
+    if stop - start == 1
+      only = chars[start]
+      break if lower ? only == 's' : only == 'S'
+    end
+    index = stop
+  end
+  index
+end
+
+private def build(chars : Array(Char), count : Int32) : Tuple(String, Int32)
+  builder = String::Builder.new
+  index = 0
+  while index < count
+    builder << chars[index]
+    index = index + 1
+  end
+  term = builder.to_s
+  {term, term.bytesize}
+end

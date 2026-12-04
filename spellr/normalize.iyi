@@ -1,0 +1,9 @@
+# How a term is compared against a wordlist.
+module spellr/normalize
+
+import std/text
+
+# Trim, downcase, and fold the typographic apostrophe onto the ascii one.
+pub def spellr_normalize(term : String) : String
+  term.strip.downcase.tr("’", "'")
+end

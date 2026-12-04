@@ -1,0 +1,166 @@
+# The command line, parsed by hand so that `-vi` and `-v --version` behave:
+# the first `-v` met wins and everything after it is ignored.
+module spellr/cli_options
+
+import std/file
+import std/path::{Path}
+
+pub enum ReporterKind
+  Normal
+  Wordlist
+  Quiet
+  Interactive
+  Autocorrect
+end
+
+pub enum ParseAction
+  Run
+  Version
+  Help
+  Error
+end
+
+pub class CLIOptions
+  property reporter_kind : ReporterKind
+  property action : ParseAction
+  property parallel : Bool
+  property dry_run : Bool
+  property suppress_file_rules : Bool
+  property config_file : String?
+  property files : Array(String)
+  property error_message : String
+  property pending_config : Bool
+
+  def initialize
+    @reporter_kind = ReporterKind::Normal
+    @action = ParseAction::Run
+    @parallel = true
+    @dry_run = false
+    @suppress_file_rules = false
+    @config_file = nil
+    @files = [] of String
+    @error_message = ""
+    @pending_config = false
+  end
+end
+
+pub def parse(argv : Array(String), pwd : String) : CLIOptions
+  options = CLIOptions.new
+  index = 0
+  while index < argv.size
+    argument = argv[index]
+
+    if argument == "--"
+      index = index + 1
+      while index < argv.size
+        options.files << argv[index]
+        index = index + 1
+      end
+      break
+    elsif argument == "--wordlist"
+      options.reporter_kind = ReporterKind::Wordlist
+    elsif argument == "--quiet"
+      options.reporter_kind = ReporterKind::Quiet
+    elsif argument == "--interactive"
+      options.reporter_kind = ReporterKind::Interactive
+    elsif argument == "--autocorrect"
+      options.reporter_kind = ReporterKind::Autocorrect
+    elsif argument == "--parallel"
+      options.parallel = true
+    elsif argument == "--no-parallel"
+      options.parallel = false
+    elsif argument == "--dry-run"
+      options.dry_run = true
+    elsif argument == "--suppress-file-rules"
+      options.suppress_file_rules = true
+    elsif argument == "--version"
+      options.action = ParseAction::Version
+      return options
+    elsif argument == "--help"
+      options.action = ParseAction::Help
+      return options
+    elsif argument == "--config"
+      options.pending_config = true
+    elsif argument.starts_with?("--config=")
+      handle_config(options, argument[9, argument.size - 9], pwd)
+      return options if options.action == ParseAction::Error
+    elsif argument.starts_with?("--")
+      fail(options, "invalid option: #{argument}")
+      return options
+    elsif argument == "-c"
+      options.pending_config = true
+    elsif argument.starts_with?("-c")
+      handle_config(options, argument[2, argument.size - 2], pwd)
+      return options if options.action == ParseAction::Error
+    elsif argument.starts_with?("-") && argument.size > 1
+      return options unless parse_short(options, argument, pwd)
+    else
+      options.files << argument
+    end
+
+    if options.pending_config
+      options.pending_config = false
+      index = index + 1
+      if index >= argv.size
+        fail(options, "missing argument: -c")
+        return options
+      end
+      handle_config(options, argv[index], pwd)
+      return options if options.action == ParseAction::Error
+    end
+
+    index = index + 1
+  end
+  options
+end
+
+# Answers false when parsing must stop (version, help, error).
+private def parse_short(options : CLIOptions, argument : String, pwd : String) : Bool
+  index = 1
+  while index < argument.size
+    flag = argument[index]
+    case flag
+    when 'w' then options.reporter_kind = ReporterKind::Wordlist
+    when 'q' then options.reporter_kind = ReporterKind::Quiet
+    when 'i' then options.reporter_kind = ReporterKind::Interactive
+    when 'a' then options.reporter_kind = ReporterKind::Autocorrect
+    when 'd' then options.dry_run = true
+    when 'f' then options.suppress_file_rules = true
+    when 'v'
+      options.action = ParseAction::Version
+      return false
+    when 'h'
+      options.action = ParseAction::Help
+      return false
+    when 'c'
+      rest = argument[index + 1, argument.size - index - 1]
+      if rest.empty?
+        options.pending_config = true
+      else
+        handle_config(options, rest, pwd)
+        return false if options.action == ParseAction::Error
+      end
+      return true
+    else
+      fail(options, "invalid option: -#{flag}")
+      return false
+    end
+    index = index + 1
+  end
+  true
+end
+
+private def handle_config(options : CLIOptions, path : String, pwd : String) : Nil
+  resolved = Path.new(path).expand(pwd).to_s
+  unless ::File.exists?(resolved) && ::File.readable?(resolved)
+    options.action = ParseAction::Error
+    options.error_message = "Config error: #{resolved} not found or not readable"
+    return
+  end
+  options.config_file = resolved
+end
+
+private def fail(options : CLIOptions, message : String) : Nil
+  options.action = ParseAction::Error
+  options.error_message = message
+end

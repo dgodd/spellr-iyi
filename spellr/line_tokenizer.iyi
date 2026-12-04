@@ -1,0 +1,229 @@
+# Scan one line for words, skipping the shapes that are not words.
+module spellr/line_tokenizer
+
+import std/regex::{Regex}
+import std/string_scanner::{StringScanner}
+import std/unicode::{Unicode}
+import spellr/config::{Config}
+import spellr/key_tuner/naive_bayes::{NaiveBayes}
+import spellr/term_scanner::{scan}
+import spellr/token_regexps::*
+
+pub class LineTokenizer
+  @scanner : StringScanner
+  @line : String
+  @skip_key : Bool
+  @disabled : Bool
+  @config : Config
+  @bayes : NaiveBayes
+  @min_alpha : Regex?
+
+  def initialize(
+    @line : String,
+    @config : Config,
+    @bayes : NaiveBayes,
+    @skip_key : Bool = false,
+  )
+    @scanner = StringScanner.new(@line)
+    @disabled = false
+    @min_alpha = nil
+  end
+
+  def string=(line : String) : Nil
+    @line = line
+    @scanner = StringScanner.new(line)
+    nil
+  end
+
+  def pos=(position : Int32) : Nil
+    @scanner.offset = position
+    nil
+  end
+
+  def each_term(&block : String -> Nil) : Nil
+    until @scanner.eos?
+      term = next_term
+      next if term.nil? || @disabled
+      block.call(term)
+    end
+  end
+
+  # Yields the term and where it begins, in characters and in bytes.
+  def each_token(skip_term_proc : Proc(String, Bool)? = nil, &block : String, Int32, Int32 -> Nil) : Nil
+    until @scanner.eos?
+      term = next_term
+      next if term.nil?
+      if @disabled
+        next
+      end
+      if skip_term_proc
+        next if skip_term_proc.call(term)
+      end
+      byte_end = @scanner.offset
+      byte_start = byte_end - term.bytesize
+      char_start = @line[0, byte_start].size
+      block.call(term, char_start, byte_start)
+    end
+  end
+
+  private def next_term : String?
+    return nil if skip_nonwords_and_flags
+    scan_term
+  end
+
+  private def scan_term : String?
+    rest = @scanner.rest
+    return nil if rest.empty?
+    matched = scan(rest)
+    return nil if matched.nil?
+    term = matched[0]
+    @scanner.offset = @scanner.offset + matched[1]
+    return nil if term.size < @config.word_minimum_length
+    term
+  end
+
+  private def skip_nonwords_and_flags : Bool
+    return true if skip_nonwords
+    return true if skip_and_track_enable
+    skip_and_track_disable
+  end
+
+  private def skip_nonwords : Bool
+    return true unless @scanner.skip(NOT_EVEN_NON_WORDS_RE).nil?
+    return true unless @scanner.skip(SHELL_COLOR_ESCAPE_RE).nil?
+    return true unless @scanner.skip(BACKSLASH_ESCAPE_RE).nil?
+    return true unless @scanner.skip(URL_ENCODED_ENTITIES_RE).nil?
+    return true if skip_guarded(HEX_RE) { |char| Unicode.letter?(char) }
+    return true unless @scanner.skip(URL_RE).nil?
+    return true if skip_guarded(KEY_PATTERNS_RE) { |char| Unicode.letter?(char) || char.digit? }
+    return true if skip_key_heuristically
+    skip_after_key
+  end
+
+  private def skip_guarded(expression : Regex, &guard : Char -> Bool) : Bool
+    rest = @scanner.rest
+    return false if rest.empty?
+    found = expression.match_at(rest, 0)
+    return false if found.nil?
+    term = found[0]
+    following = found.post_match.chars
+    unless following.empty?
+      return false if guard.call(following[0])
+    end
+    @scanner.offset = @scanner.offset + term.bytesize
+    true
+  end
+
+  private def skip_key_heuristically : Bool
+    return false unless @skip_key
+    rest = @scanner.rest
+    return false if rest.empty?
+    found = POSSIBLE_KEY_RE.match_at(rest, 0)
+    return false if found.nil?
+    possible = found[0]
+    following = found.post_match.chars
+    unless following.empty?
+      next_char = following[0]
+      return false if Unicode.letter?(next_char) || next_char.digit?
+    end
+    return false unless key?(possible)
+    @scanner.offset = @scanner.offset + possible.bytesize
+    true
+  end
+
+  private def key?(possible_key : String) : Bool
+    return false if possible_key.size < @config.key_minimum_length
+    # A very long run is base64 by the time we get here.
+    return true if possible_key.size > 200
+    return false unless possible_key.matches?(min_alpha_re)
+    @bayes.key?(possible_key)
+  end
+
+  private def min_alpha_re : Regex
+    cached = @min_alpha
+    return cached unless cached.nil?
+    minimum = @config.word_minimum_length
+    expression = "(?:[A-Z][a-z]{#{minimum - 1}}|[a-z]{#{minimum}}|[A-Z]{#{minimum}})"
+    @min_alpha = Regex.new(expression)
+  end
+
+  private def skip_after_key : Bool
+    return true if skip_leftover
+    return true if skip_repeated_letters
+    skip_sequential_letters
+  end
+
+  # `abcdef...`, letters that run in order. Written by hand because the
+  # original's trailing lookahead is not available.
+  private def skip_sequential_letters : Bool
+    chars = @scanner.rest.chars
+    return false if chars.empty?
+    expected = 'a'
+    count = 0
+    while count < chars.size && chars[count].downcase == expected
+      count = count + 1
+      break if expected == 'z'
+      expected = (expected.ord + 1).unsafe_chr
+    end
+    return false if count < 3
+    return false if count < chars.size && Unicode.letter?(chars[count])
+    @scanner.offset = @scanner.offset + byte_length(chars, count)
+    true
+  end
+
+  private def skip_leftover : Bool
+    chars = @scanner.rest.chars
+    return false if chars.empty?
+    first = chars[0]
+    if first == '/' || first == '%' || first == '#' || first == '\\'
+      @scanner.offset = @scanner.offset + first.to_s.bytesize
+      return true
+    end
+    return false unless first.digit?
+    count = 0
+    while count < chars.size && chars[count].digit?
+      count = count + 1
+    end
+    @scanner.offset = @scanner.offset + byte_length(chars, count)
+    true
+  end
+
+  private def skip_repeated_letters : Bool
+    chars = @scanner.rest.chars
+    return false if chars.size < 2
+    first = chars[0]
+    return false unless Unicode.letter?(first)
+    count = 1
+    while count < chars.size && chars[count] == first
+      count = count + 1
+    end
+    return false if count < 2
+    return false if count < chars.size && Unicode.letter?(chars[count])
+    @scanner.offset = @scanner.offset + byte_length(chars, count)
+    true
+  end
+
+  private def byte_length(chars : Array(Char), count : Int32) : Int32
+    total = 0
+    index = 0
+    while index < count
+      total = total + chars[index].to_s.bytesize
+      index = index + 1
+    end
+    total
+  end
+
+  private def skip_and_track_disable : Bool
+    return false if @disabled
+    return false if @scanner.skip(SPELLR_DISABLE_RE).nil?
+    @disabled = true
+    true
+  end
+
+  private def skip_and_track_enable : Bool
+    return false unless @disabled
+    return false if @scanner.skip(SPELLR_ENABLE_RE).nil?
+    @disabled = false
+    true
+  end
+end

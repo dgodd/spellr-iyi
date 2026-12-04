@@ -1,0 +1,11 @@
+---
+excludes:
+  - wordlists/*
+  - spellr-bin
+  - .scratch*
+  - /tmp
+languages:
+  lorem:
+    includes:
+      - spellr/*_test.iyi
+      - .spellr.yml

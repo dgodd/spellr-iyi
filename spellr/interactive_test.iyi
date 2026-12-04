@@ -1,0 +1,107 @@
+module spellr/interactive_test
+
+import std/dir::{Dir}
+import std/io::{Memory}
+import spellr/test_helper::{temp_dir}
+import spellr/config::{Config}
+import spellr/output::{Output}
+import spellr/file::{File}
+import spellr/tokenizer::{Tokenizer}
+import spellr/token::{Token}
+import spellr/interactive::{Interactive}
+
+def setup(name : String, body : String = "dolar\n") : Tuple(String, Config, File)
+  dir = temp_dir(name)
+  Dir.mkdir_p(dir + "/.spellr_wordlists")
+  ::File.write(dir + "/.spellr_wordlists/english.txt", "dollar\nlorem\n")
+  file = File.new(dir + "/check.txt", dir)
+  ::File.write(file.path, body)
+  {dir, Config.new(dir), file}
+end
+
+def first_token(file : File, config : Config) : Token
+  tokenizer = Tokenizer.new(file, config)
+  found : Token? = nil
+  tokenizer.each_token do |token|
+    found = token if found.nil?
+  end
+  token = found
+  raise "no token in the fixture" if token.nil?
+  token
+end
+
+test "skip" do
+  _dir, config, file = setup("interactive-skip")
+  input = Memory.new("s\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  token = first_token(file, config)
+  assert_nil reporter.call(token)
+  assert_includes out_io.to_s, "Skipped"
+  assert_eq 1, reporter.counts["total_skipped"]
+end
+
+test "add to a wordlist" do
+  dir, config, file = setup("interactive-add")
+  input = Memory.new("a\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  token = first_token(file, config)
+  result = reporter.call(token)
+  assert_ne nil, result
+  assert_includes ::File.read(dir + "/.spellr_wordlists/english.txt"), "dolar\n"
+  assert_eq 1, reporter.counts["total_added"]
+end
+
+test "replace with a suggestion" do
+  dir, config, file = setup("interactive-suggestion")
+  input = Memory.new("1\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  token = first_token(file, config)
+  result = reporter.call(token)
+  assert_ne nil, result
+  assert_eq "dollar\n", ::File.read(dir + "/check.txt")
+  assert_eq 1, reporter.counts["total_fixed"]
+end
+
+test "replace with a typed word" do
+  dir, config, file = setup("interactive-typed")
+  input = Memory.new("r\ncandy\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  token = first_token(file, config)
+  result = reporter.call(token)
+  assert_ne nil, result
+  assert_eq "candy\n", ::File.read(dir + "/check.txt")
+end
+
+test "help then skip" do
+  _dir, config, file = setup("interactive-help")
+  input = Memory.new("h\ns\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  token = first_token(file, config)
+  assert_nil reporter.call(token)
+  assert_includes out_io.to_s, "Show this help"
+end
+
+test "a global skip is remembered" do
+  _dir, config, file = setup("interactive-global", "dolar\ndolar\n")
+  input = Memory.new("S\n")
+  out_io = Memory.new
+  err_io = Memory.new
+  reporter = Interactive.new(Output.new(input, out_io, err_io), config)
+  tokenizer = Tokenizer.new(file, config)
+  tokens = [] of Token
+  tokenizer.each_token { |token| tokens << token }
+  assert_nil reporter.call(tokens[0])
+  assert_nil reporter.call(tokens[1])
+  assert_includes out_io.to_s, "Automatically skipped"
+  assert_eq 2, reporter.counts["total_skipped"]
+end

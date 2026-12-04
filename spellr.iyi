@@ -1,0 +1,10 @@
+# The executable: `iyi build spellr.iyi -o spellr`.
+module spellr
+
+import spellr/cli::{CLI}
+
+working_directory = Program.cwd
+pwd = working_directory.nil? ? "." : working_directory
+
+status = CLI.new(Program.args, pwd).run
+exit(status)

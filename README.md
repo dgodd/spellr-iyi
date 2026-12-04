@@ -1,0 +1,299 @@
+# Spellr (iyi)
+
+Spell check your source code for fun and occasionally finding bugs.
+
+This is [robotdana/spellr](https://github.com/robotdana/spellr) 0.12.0,
+rewritten in [iyi](https://iyi.dev) 0.22.0. It is inspired by
+<https://github.com/myint/scspell> and uses wordlists from
+[SCOWL](http://wordlist.aspell.net) and
+[MDN](http://wiki.developer.mozilla.org/).
+
+## What makes a spell checker a source code spell checker?
+
+1. It tokenizes CamelCase and snake_case and kebab-case and checks these as
+   independent words, including CAMELCase with acronyms.
+2. It skips urls.
+3. It skips things that heuristically look like base64 or hex strings rather
+   than words. This uses a bayesian classifier and is not magic. Find the
+   balance of false-positive to false-negative that works for you with the
+   `key_heuristic_weight` [configuration](#configuration) option.
+4. It comes with wordlists for built-in commands in some common programming
+   languages, and recognizes hashbangs.
+5. Configure whether you want US, AU, CA, or GB English (or all of them).
+6. It checks directories recursively, obeying `.gitignore`.
+7. It is easy to add terms to wordlists.
+8. It is easy to integrate with CI pipelines.
+9. It is very configurable.
+
+## A brief aside on "correct" spelling
+
+There is no correct way to spell anything. You cannot trust dictionaries;
+they only react to the way everyone else uses words. Any agreement about
+certain spellings is a collective hallucination, and is a terrible proxy for
+attention or intelligence or education or value. Those who get to declare
+what "correct" spelling is, or even what counts as a real word, tend to be
+those groups that have more social power, and it is (sometimes
+unconsciously) used as a way to maintain that power.
+
+However, in a programming context spelling things _consistently_ is useful,
+where method definitions must match method calls, and comments about these
+are clearer when also matching. It also makes grepping easier, not that
+you'd find the word 'grepping' in most dictionaries.
+
+## Building
+
+You need [iyi](https://iyi.dev) 0.22.0 or later. From the root of this
+repository:
+
+```bash
+$ iyi build spellr.iyi -o spellr-bin
+```
+
+Or:
+
+```bash
+$ make build      # build
+$ make test       # iyi test
+$ make check      # iyi check spellr.iyi
+```
+
+The generated binary needs `wordlists/` and `spellr/key_tuner/data.yml`
+beside the source tree. If you move the binary, point `SPELLR_LIB` at the
+tree's root:
+
+```bash
+$ SPELLR_LIB=/path/to/spellr-iyi ./spellr-bin
+```
+
+### With Docker
+
+```bash
+$ docker build -t spellr .
+$ docker run -it -v "$PWD:/app" spellr
+```
+
+This is otherwise identical to running the binary.
+
+## Usage
+
+The main way to interact with `spellr` is through the executable.
+
+```bash
+$ spellr-bin             # run the spell checker
+$ spellr-bin --interactive # run the spell checker interactively
+$ spellr-bin --wordlist  # output all words that fail in spellr wordlist format
+$ spellr-bin --quiet     # suppress all output
+$ spellr-bin --autocorrect # for if you're feeling lucky
+```
+
+To check a single file or subset of files, add paths or globs:
+
+```bash
+$ spellr-bin --interactive path/to/my/file.txt and/another/file.sh
+$ spellr-bin --wordlist '*.rb' '*_test.js'
+```
+
+Support commands:
+
+```bash
+$ spellr-bin --dry-run # list files that will be checked
+$ spellr-bin --version # the current version
+$ spellr-bin --help    # the list of flags available
+```
+
+### First run
+
+Feel free to just `spellr-bin --interactive` and go, but I prefer this
+process when first adding spellr to a large project.
+
+```bash
+$ spellr-bin --dry-run
+```
+
+Look at the list of files; are there some that shouldn't be checked
+(generated files etc.)? .gitignored files and some binary file extensions
+are already skipped by default.
+
+Add any additional files to ignore to a `.spellr.yml` file in your project
+root directory:
+
+```yml
+excludes:
+  - ignore
+  - /generated
+  - "!files"
+  - in/*
+  - .gitignore
+  - "*.format"
+```
+
+Then output the existing words that fail the default dictionaries:
+
+```bash
+$ spellr-bin --wordlist > .spellr-wordlists/english.txt
+```
+
+Open `.spellr-wordlists/english.txt` and remove those lines that look like
+typos or mistakes, leaving the file in ascii order.
+
+Now run the interactive spell checker:
+
+```bash
+$ spellr-bin --interactive
+```
+
+### Interactive spell checking
+
+```bash
+$ spellr-bin --interactive
+```
+
+You'll be shown each word that's not found in a dictionary, its location
+(`path:line:column`), the suggestions, and a prompt:
+
+```
+file.rb:1:0 notaword
+Did you mean: [1] notwork, [2] nonword
+[a]dd, [r]eplace, [s]kip, [h]elp, [^C] to exit:
+```
+
+Type `h` for the list of commands:
+
+```
+[1]...[n] Replace the word with the numbered suggestion
+[a] Add the word to a word list
+[r] Replace the word
+[R] Replace this and all future instances
+[s] Skip the word
+[S] Skip this and all future instances
+[h] Show this help
+[q] Exit spellr
+```
+
+Unlike the Ruby original, this port reads a whole line per command rather
+than a single keystroke: iyi's prelude reads lines, and a raw single-key
+terminal session is not part of it. `r` and `R` ask for the replacement on
+the next line. `r candy` also works.
+
+A word added with `a` goes to the project wordlist for the language that
+matches the file (`.spellr_wordlists/<language>.txt`).
+
+### Disabling the tokenizer
+
+If the tokenizer finds a word you don't want to add to the wordlist (perhaps
+it's an intentional example of a typo, or a non-word string not excluded by
+the heuristic), add any kind of comment containing `spellr:disable-line` to
+the line:
+
+```ruby
+open('mispeled_filename.txt') # spellr:disable-line
+```
+
+You can also disable multiple lines by surrounding the offending code with
+`spellr:disable` and `spellr:enable`:
+
+```ruby
+# spellr:disable
+it "Test typo of the: teh" do
+  fill_in(field, with: "teh")
+end
+# spellr:enable
+```
+
+If your language supports inline comments you can surround in the same line:
+
+```html
+<span><!-- spellr:disable -->nonsenseword<!-- spellr:enable --></span>
+```
+
+## Configuration
+
+Spellr's configuration is a `.spellr.yml` file in your project root. It is
+combined with the defaults in `spellr/default_config.yml`. There are
+top-level keys and per-language keys:
+
+```yml
+word_minimum_length: 3 # words shorter than this are ignored
+key_minimum_length: 6 # strings shorter than this are not considered keys
+key_heuristic_weight: 5 # higher values mean strings are more likely to be keys
+excludes:
+  - ignore
+  - "!files"
+  - in/*
+  - .gitignore
+  - "*.format"
+includes:
+  - limit to
+  - "files*"
+  - in/*
+  - .gitignore-esque
+  - "*.format"
+```
+
+Also within this file are language definitions:
+
+```yml
+languages:
+  english: # this must match the name of the file in wordlists/
+    locale: # US, AU, CA, or GB
+      - US
+      - AU
+  ruby:
+    includes:
+      - patterns*
+      - "*_here.rb"
+      - limit-which-files
+      - the/wordlist/**/*
+      - /applies_to/
+    key: r # the letter used to choose this wordlist interactively
+    hashbangs:
+      - ruby # a file whose first line contains this matches even without
+             # an extension pattern
+```
+
+If you want a file to have a file-specific wordlist, e.g. for terms specific
+to logstash:
+
+```yml
+languages:
+  logstash: # this can be anything
+    includes:
+      - path/to/logstash/file
+```
+
+The project wordlist lives at `.spellr_wordlists/<language>.txt`.
+
+## Ignoring the configured patterns
+
+Sometimes you want to spell check something that would usually be ignored,
+e.g. `.git/COMMIT_EDITMSG`:
+
+```bash
+$ spellr-bin --suppress-file-rules .git/COMMIT_EDITMSG
+```
+
+**Note: this still ignores files outside of the current directory.**
+
+## Development
+
+```bash
+$ make test    # iyi test
+$ make check   # iyi check spellr.iyi
+$ make build
+```
+
+The tests live beside the modules as `*_test.iyi`. `iyi test` runs every
+one, half as many at once as there are cores.
+
+`PORTING.md` records the places where iyi differs from Ruby and what that
+cost this port.
+
+## Contributing
+
+Bug reports and pull requests are welcome.
+
+## License
+
+The program is available as open source under the terms of the
+[MIT License](LICENSE.txt). Wordlists packaged with it have their own
+licenses; see them in [wordlists/](wordlists).

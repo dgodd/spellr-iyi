@@ -1,0 +1,109 @@
+module spellr/tokenizer_test
+
+import spellr/test_helper::{terms, empty_config, temp_dir, write_file}
+import spellr/config::{Config}
+
+test "splits tokens by spaces" do
+  assert_eq ["This", "line"], terms("This line")
+end
+
+test "splits tokens by colons" do
+  assert_eq ["Spellr", "Line"], terms("Spellr::Line")
+end
+
+test "excludes urls" do
+  assert_eq ["click", "here"], terms("click here https://google.com")
+  assert_eq ["link"], terms("[link](ftp://example.org)")
+  assert_eq ["Dave"], terms("Dave <dave@example.com>")
+  assert_eq ["read", "this", "and", "this"],
+    terms("read this http://google.com, and this http://apple.com")
+  assert_eq ["query"], terms("query https://the-google.com?query-string=whatever%2Bthing")
+  assert_eq ["query"], terms("query https://the-google.com/?query-string=whatever%2Bthing")
+  assert_eq [] of String, terms("https://external.xx.fbcdn.net/safe_image.php")
+  assert_eq [] of String, terms("https://www.in-ulm.de/~mascheck/various/shebang")
+  assert_eq [] of String, terms("whatever.com/whatever")
+  assert_eq ["whatever", "com", "this"], terms("whatever.com(this)")
+  assert_eq ["whatever", "this"], terms("whatever.co.nz(this)")
+  assert_eq [] of String, terms("localhost:80/whatever")
+  assert_eq [] of String, terms("127.0.0.1:80/whatever")
+  assert_eq ["click", "here"], terms("click here //google.com")
+  assert_eq ["this", "that"], terms("this//that")
+  assert_eq ["href"], terms("href=\"mailto:robot@dana.sh\"")
+  assert_eq ["send", "here"], terms("send here: robot@dana.sh")
+end
+
+test "excludes short words" do
+  assert_eq ["not"], terms("to be or not to be")
+end
+
+test "honours a configured minimum length" do
+  dir = temp_dir("short-config")
+  ::File.write(dir + "/.spellr.yml", "word_minimum_length: 2\n")
+  config = Config.new(dir)
+  assert_eq ["to", "be", "or", "not", "to", "be"], terms("to be or not to be", config)
+end
+
+test "excludes hex, numbers and maths" do
+  assert_eq [] of String, terms("#bac 0xfed")
+  assert_eq [] of String, terms("bac1fed")
+  assert_eq ["background"], terms("#background")
+  assert_eq ["color", "background"], terms("color: #fee; background: #fad")
+  assert_eq [] of String, terms("3.14 100 4,000")
+  assert_eq [] of String, terms("1+1 1/2 10>4 15-10")
+  assert_eq [] of String, terms("http://www.the4wd.com")
+end
+
+test "url encoded pieces are split" do
+  assert_eq ["search", "account", "type"], terms("search%5Baccount_type")
+end
+
+test "tokenizes html and css" do
+  assert_eq ["style", "background", "red"], terms("<a style=\"background: red\">")
+end
+
+test "apostrophes" do
+  assert_eq ["Didn't", "shouldn't", "could've", "o'clock"],
+    terms("Didn't shouldn't could've o'clock")
+  assert_eq ["Didn't", "shouldn't", "could've", "o'clock"],
+    terms("\"Didn't\" 'shouldn't' <could've> 'o'clock'")
+  assert_eq ["and", "don't"], terms("do's and don't's")
+  assert_eq ["AND", "DON'T"], terms("DO'S AND DON'T'S")
+  assert_eq ["The", "Thing"], terms("TheThing's")
+  assert_eq ["DVD", "and", "URI"], terms("DVD's and URI's")
+  assert_eq ["DVD", "and", "URI"], terms("DVDs and URIs")
+end
+
+test "splits separators and case" do
+  assert_eq ["this", "that", "the", "other"], terms("this_that_the_other")
+  assert_eq ["SCREAMING", "SNAKE", "CASE"], terms("SCREAMING_SNAKE_CASE")
+  assert_eq ["align", "items", "center"], terms("align-items:center")
+  assert_eq ["CAPS", "WITH", "DASHES"], terms("CAPS-WITH-DASHES")
+  assert_eq ["Camel", "Case", "little", "Big"], terms("CamelCase littleBig")
+  assert_eq ["HTT", "Party", "Google", "API"], terms("HTTParty GoogleAPI")
+  assert_eq ["Asset", "Uploader"], terms("MAssetUploader")
+end
+
+test "excludes things that look like keys" do
+  assert_eq [] of String, terms("a0bcdefA12g2ABhAibCjA0DEFGjkHIJlKLmMnNOopqR1r012Ss")
+  assert_eq [] of String, terms("AB/abcABCa0abAaABC0bAaABaABC")
+  assert_eq [] of String, terms("SG.AAaA0a0AAA0a_aaA00a0aa.00AaaaaAAAA0AAAAAAaAAAAAA0aAa0aaaAAAaa0AAAA")
+  assert_eq [] of String, terms("xy1xy2xy3")
+end
+
+test "excludes escape sequences" do
+  assert_eq ["ever", "ate", "theist", "eat", "here"], terms("\\never \\rate /\\Atheist\\Seat/ \\there")
+  assert_eq ["other", "eat"], terms("\\033[0mother \\e[36;1meat")
+end
+
+test "spellr:disable and spellr:enable" do
+  assert_eq ["this", "that"], terms("this spellr:disable and spellr:enable that")
+  assert_eq ["this", "that"], terms("this\nspellr:disable\nand\nspellr:enable\nthat")
+end
+
+test "spellr:disable-line" do
+  assert_eq [] of String, terms("this spellr:disable-line and that")
+  assert_eq [] of String, terms("spellr:disable-line this and that")
+  assert_eq [] of String, terms("this and that spellr:disable-line")
+  assert_eq ["this", "and", "that", "finally"],
+    terms("this and that\nthen spellr:disable-line another\nfinally")
+end

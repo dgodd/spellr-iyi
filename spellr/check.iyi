@@ -1,0 +1,80 @@
+# Run the tokenizer over the files and hand each unmatched token to the
+# reporter.
+module spellr/check
+
+import std/file
+
+import std/text
+import spellr/config::{Config}
+import spellr/file::{File}
+import spellr/base_reporter::{BaseReporter}
+import spellr/tokenizer::{Tokenizer}
+import spellr/token::{Token}
+import spellr/column_location::{ColumnLocation}
+import spellr/wordlist::{Wordlist}
+import spellr/utf8
+import spellr/string_format::{aqua}
+
+pub class Check
+  getter files : Array(File)
+
+  def initialize(@files : Array(File), @reporter : BaseReporter, @config : Config)
+  end
+
+  def check : Nil
+    @files.each { |file| check_and_count_file(file) }
+    @reporter.finish
+  end
+
+  def exit_code : Int32
+    @reporter.exit_code
+  end
+
+  private def check_and_count_file(file : File) : Nil
+    unless readable?(file)
+      @reporter.warn("Skipped unreadable file: #{aqua file.relative_path}")
+      return
+    end
+    check_file(file)
+    @reporter.increment("checked")
+  end
+
+  private def check_file(file : File) : Nil
+    start_at : ColumnLocation? = nil
+    loop do
+      restart = tokenize_and_report(file, start_at)
+      break if restart.nil?
+      start_at = restart.location
+    end
+  end
+
+  private def tokenize_and_report(file : File, start_at : ColumnLocation?) : Token?
+    wordlists = wordlists_for(file)
+    skip = ->(term : String) { wordlists.any? { |wordlist| wordlist.includes?(term) } }
+    tokenizer = Tokenizer.new(file, @config, start_at)
+    restart : Token? = nil
+    tokenizer.each_token(skip) do |token|
+      next unless restart.nil?
+      yielded = @reporter.call(token)
+      if yielded.nil?
+        @reporter.output.exit_code = 1
+      else
+        restart = yielded
+      end
+    end
+    restart
+  end
+
+  private def wordlists_for(file : File) : Array(Wordlist)
+    list = @config.wordlists_for(file)
+    list.sort_in_place { |a, b| b.size - a.size }
+    list
+  end
+
+  private def readable?(file : File) : Bool
+    return false unless ::File.exists?(file.path)
+    return false if ::File.directory?(file.path)
+    return false unless ::File.readable?(file.path)
+    Spellr::Utf8.valid?(::File.read(file.path))
+  end
+end

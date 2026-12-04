@@ -1,0 +1,12 @@
+# A candidate correction: the dictionary word and how close it is.
+module spellr/suggestion
+
+pub struct Suggestion
+  getter word : String
+  getter jaro_winkler_similarity : Float64
+  property levenshtein_distance : Int32?
+
+  def initialize(@word : String, @jaro_winkler_similarity : Float64)
+    @levenshtein_distance = nil
+  end
+end

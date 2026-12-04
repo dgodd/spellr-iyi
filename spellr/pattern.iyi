@@ -1,0 +1,163 @@
+# A small gitignore-style matcher: the include and exclude lists, and the
+# `.gitignore` each directory carries.
+module spellr/pattern
+
+import std/regex::{Regex}
+import std/text
+
+# The last matching rule decides; 1 is a positive match, -1 a negated one,
+# 0 that nothing matched.
+pub class PatternSet
+  struct Rule
+    getter matcher : Regex
+    getter positive : Bool
+    getter directory_only : Bool
+    getter shebang : String?
+
+    def initialize(@matcher : Regex, @positive : Bool, @directory_only : Bool, @shebang : String?)
+    end
+  end
+
+  @rules : Array(Rule)
+
+  def initialize(patterns : Array(String))
+    @rules = [] of Rule
+    patterns.each do |pattern|
+      add(pattern)
+    end
+  end
+
+  def empty? : Bool
+    @rules.empty?
+  end
+
+  def add(pattern : String) : Nil
+    text = pattern.strip
+    return if text.empty?
+
+    if text.starts_with?("#!:")
+      @rules << Rule.new(Regex.new("\\A(?:.*)\\z"), true, false, text[3, text.size - 3])
+      return
+    end
+    return if text.starts_with?("#")
+
+    positive = true
+    if text.starts_with?("!")
+      positive = false
+      text = text[1, text.size - 1]
+    end
+
+    directory_only = text.ends_with?("/")
+    text = text[0, text.size - 1] if directory_only
+    anchored = text.starts_with?("/")
+    text = text[1, text.size - 1] if anchored
+
+    body = glob_to_regex(text)
+    expression = if text.includes?("/") || anchored
+                   "\\A#{body}\\z"
+                 else
+                   "\\A(?:.*/)?#{body}\\z"
+                 end
+
+    @rules << Rule.new(Regex.new(expression), positive, directory_only, nil)
+  end
+
+  # Decide about `path` (relative, slash-separated). The full path and every
+  # ancestor directory are candidates, so an ignored directory ignores what
+  # is under it.
+  def decision(path : String, directory : Bool = false, first_line : String? = nil) : Int32
+    candidates = ancestors_of(path, directory)
+    result = 0
+    @rules.each do |rule|
+      candidates.each do |candidate, is_directory|
+        if shebang = rule.shebang
+          if first_line && first_line.starts_with?("#!") && first_line.includes?(shebang)
+            result = rule.positive ? 1 : -1
+          end
+        elsif !(rule.directory_only && !is_directory) && rule.matcher.match?(candidate)
+          result = rule.positive ? 1 : -1
+        end
+      end
+    end
+    result
+  end
+
+  # Allow only when a positive rule is the last word; with no rules at all,
+  # everything is allowed.
+  def allows?(path : String, directory : Bool = false, first_line : String? = nil) : Bool
+    return true if @rules.empty?
+    decision(path, directory, first_line) == 1
+  end
+
+  # Ignore when a positive rule is the last word.
+  def ignores?(path : String, directory : Bool = false, first_line : String? = nil) : Bool
+    decision(path, directory, first_line) == 1
+  end
+
+  private def ancestors_of(path : String, directory : Bool) : Array(Tuple(String, Bool))
+    found = [] of Tuple(String, Bool)
+    position = 0
+    while position < path.size
+      if path[position] == '/'
+        found << {path[0, position], true}
+      end
+      position = position + 1
+    end
+    found << {path, directory}
+    found
+  end
+
+  private def glob_to_regex(pattern : String) : String
+    result = String::Builder.new
+    index = 0
+    while index < pattern.size
+      char = pattern[index]
+      case char
+      when '*'
+        if index + 1 < pattern.size && pattern[index + 1] == '*'
+          index = index + 1
+          if index + 1 < pattern.size && pattern[index + 1] == '/'
+            index = index + 1
+            result << "(?:.*/)?"
+          else
+            result << ".*"
+          end
+        else
+          result << "[^/]*"
+        end
+      when '?'
+        result << "[^/]"
+      when '['
+        result << '['
+        index = index + 1
+        if index < pattern.size && (pattern[index] == '!' || pattern[index] == '^')
+          result << '^'
+          index = index + 1
+        end
+        while index < pattern.size && pattern[index] != ']'
+          if pattern[index] == '\\'
+            result << "\\\\"
+          else
+            result << pattern[index]
+          end
+          index = index + 1
+        end
+        result << ']'
+      else
+        append_literal(result, char)
+      end
+      index = index + 1
+    end
+    result.to_s
+  end
+
+  private def append_literal(builder : String::Builder, char : Char) : Nil
+    case char
+    when '.', '+', '(', ')', '|', '^', '$', '{', '}', '\\'
+      builder << '\\'
+      builder << char
+    else
+      builder << char
+    end
+  end
+end

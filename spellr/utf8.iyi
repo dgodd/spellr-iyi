@@ -1,0 +1,60 @@
+# Whether a byte string is well-formed UTF-8. A file that is not is skipped
+# rather than tokenized.
+module spellr/utf8
+
+import std/text
+
+pub def valid?(text : String) : Bool
+  bytes = text.bytes
+  size = bytes.size
+  index = 0
+  while index < size
+    first = bytes[index]
+    if first < 0x80
+      index = index + 1
+    elsif first >= 0xC2 && first <= 0xDF
+      return false if index + 1 >= size
+      return false unless continuation?(bytes[index + 1])
+      index = index + 2
+    elsif first == 0xE0
+      return false if index + 2 >= size
+      return false unless bytes[index + 1] >= 0xA0 && bytes[index + 1] <= 0xBF
+      return false unless continuation?(bytes[index + 2])
+      index = index + 3
+    elsif first >= 0xE1 && first <= 0xEC
+      return false if index + 2 >= size
+      return false unless continuation?(bytes[index + 1]) && continuation?(bytes[index + 2])
+      index = index + 3
+    elsif first == 0xED
+      return false if index + 2 >= size
+      return false unless bytes[index + 1] >= 0x80 && bytes[index + 1] <= 0x9F
+      return false unless continuation?(bytes[index + 2])
+      index = index + 3
+    elsif first >= 0xEE && first <= 0xEF
+      return false if index + 2 >= size
+      return false unless continuation?(bytes[index + 1]) && continuation?(bytes[index + 2])
+      index = index + 3
+    elsif first == 0xF0
+      return false if index + 3 >= size
+      return false unless bytes[index + 1] >= 0x90 && bytes[index + 1] <= 0xBF
+      return false unless continuation?(bytes[index + 2]) && continuation?(bytes[index + 3])
+      index = index + 4
+    elsif first >= 0xF1 && first <= 0xF3
+      return false if index + 3 >= size
+      return false unless continuation?(bytes[index + 1]) && continuation?(bytes[index + 2]) && continuation?(bytes[index + 3])
+      index = index + 4
+    elsif first == 0xF4
+      return false if index + 3 >= size
+      return false unless bytes[index + 1] >= 0x80 && bytes[index + 1] <= 0x8F
+      return false unless continuation?(bytes[index + 2]) && continuation?(bytes[index + 3])
+      index = index + 4
+    else
+      return false
+    end
+  end
+  true
+end
+
+private def continuation?(byte : UInt8) : Bool
+  byte >= 0x80 && byte <= 0xBF
+end

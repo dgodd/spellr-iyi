@@ -1,0 +1,42 @@
+# Where on its line a token begins, and the line it is on.
+module spellr/column_location
+
+import spellr/line_location::{LineLocation}
+import spellr/file::{File}
+
+pub class ColumnLocation
+  getter char_offset : Int32
+  getter byte_offset : Int32
+  property line_location : LineLocation
+
+  def initialize(
+    @line_location : LineLocation = LineLocation.new,
+    @char_offset : Int32 = 0,
+    @byte_offset : Int32 = 0,
+  )
+  end
+
+  def absolute_char_offset : Int32
+    @char_offset + @line_location.char_offset
+  end
+
+  def absolute_byte_offset : Int32
+    @byte_offset + @line_location.byte_offset
+  end
+
+  def line_number : Int32
+    @line_location.line_number
+  end
+
+  def file : File
+    @line_location.file
+  end
+
+  def coordinates : Tuple(Int32, Int32)
+    {@line_location.line_number, @char_offset}
+  end
+
+  def to_s : String
+    "#{@line_location}:#{@char_offset}"
+  end
+end

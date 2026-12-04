@@ -1,0 +1,62 @@
+# Unrestricted Damerau-Levenshtein distance: insertion, deletion,
+# substitution and the transposition of two adjacent characters, each one
+# edit.
+module spellr/damerau_levenshtein
+
+import std/text
+
+pub def distance(first : String, second : String) : Int32
+  return 0 if first == second
+
+  a = first.chars
+  b = second.chars
+  a_size = a.size
+  b_size = b.size
+  return b_size if a_size == 0
+  return a_size if b_size == 0
+
+  max_distance = a_size + b_size
+  table = Array(Array(Int32)).new(a_size + 2) { Array(Int32).new(b_size + 2, 0) }
+  table[0][0] = max_distance
+  i = 0
+  while i <= a_size
+    table[i + 1][0] = max_distance
+    table[i + 1][1] = i
+    i = i + 1
+  end
+  j = 0
+  while j <= b_size
+    table[0][j + 1] = max_distance
+    table[1][j + 1] = j
+    j = j + 1
+  end
+
+  last = Hash(Char, Int32).new(0)
+  i = 1
+  while i <= a_size
+    db = 0
+    j = 1
+    while j <= b_size
+      k = last[b[j - 1]]
+      l = db
+      if a[i - 1] == b[j - 1]
+        cost = 0
+        db = j
+      else
+        cost = 1
+      end
+      best = table[i][j] + cost
+      insertion = table[i + 1][j] + 1
+      best = insertion if insertion < best
+      deletion = table[i][j + 1] + 1
+      best = deletion if deletion < best
+      transposition = table[k][l] + (i - k - 1) + 1 + (j - l - 1)
+      best = transposition if transposition < best
+      table[i + 1][j + 1] = best
+      j = j + 1
+    end
+    last[a[i - 1]] = i
+    i = i + 1
+  end
+  table[a_size + 1][b_size + 1]
+end

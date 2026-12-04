@@ -1,0 +1,36 @@
+# ANSI colouring and small text helpers, shared by every reporter.
+module spellr/string_format
+
+pub def pluralize(word : String, count : Int32) : String
+  "#{count} #{word}#{count == 1 ? "" : "s"}"
+end
+
+pub def normal(text : String = "") : String
+  "\e[0m#{text}"
+end
+
+pub def aqua(text : String) : String
+  "\e[36m#{text}#{normal}"
+end
+
+pub def bold(text : String) : String
+  "\e[1;39m#{text}#{normal}"
+end
+
+pub def lighten(text : String) : String
+  "\e[2;39m#{text}#{normal}"
+end
+
+pub def red(text : String) : String
+  "\e[1;31m#{text}#{normal}"
+end
+
+pub def green(text : String) : String
+  "\e[1;32m#{text}#{normal}"
+end
+
+# `label` with its first character highlighted, as a key hint.
+pub def key(label : String) : String
+  return "[#{bold label}]" if label.size <= 1
+  "[#{bold label[0, 1]}]#{label[1, label.size - 1]}"
+end

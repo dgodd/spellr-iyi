@@ -1,0 +1,199 @@
+# The merged configuration, and the checks the command line runs on it.
+module spellr/config
+
+import std/yaml::{Any}
+import spellr/config_loader::{ConfigLoader}
+import spellr/language::{Language}
+import spellr/wordlist::{Wordlist}
+import spellr/file::{File}
+import spellr/paths::{default_config_path}
+
+pub class Config
+  getter pwd : String
+  getter config_file : String
+
+  property suppress_file_rules : Bool
+  property dry_run : Bool
+  property parallel : Bool
+
+  @loader : ConfigLoader
+  @word_minimum_length : Int32?
+  @key_heuristic_weight : Int32?
+  @key_minimum_length : Int32?
+  @includes : Array(String)?
+  @excludes : Array(String)?
+  @languages : Array(Language)?
+
+  def initialize(
+    @pwd : String = ".",
+    config_file : String? = nil,
+    default_config : String? = nil,
+  )
+    @config_file = config_file || (@pwd + "/.spellr.yml")
+    @loader = ConfigLoader.new(@config_file, default_config || default_config_path)
+    @suppress_file_rules = false
+    @dry_run = false
+    @parallel = true
+    @word_minimum_length = nil
+    @key_heuristic_weight = nil
+    @key_minimum_length = nil
+    @includes = nil
+    @excludes = nil
+    @languages = nil
+  end
+
+  def word_minimum_length : Int32
+    cached = @word_minimum_length
+    return cached unless cached.nil?
+    value = int_value("word_minimum_length", 3)
+    @word_minimum_length = value
+    value
+  end
+
+  def key_heuristic_weight : Int32
+    cached = @key_heuristic_weight
+    return cached unless cached.nil?
+    value = int_value("key_heuristic_weight", 5)
+    @key_heuristic_weight = value
+    value
+  end
+
+  def key_minimum_length : Int32
+    cached = @key_minimum_length
+    return cached unless cached.nil?
+    value = int_value("key_minimum_length", 6)
+    @key_minimum_length = value
+    value
+  end
+
+  def includes : Array(String)
+    cached = @includes
+    return cached unless cached.nil?
+    value = string_list(@loader.get("includes"))
+    @includes = value
+    value
+  end
+
+  def excludes : Array(String)
+    cached = @excludes
+    return cached unless cached.nil?
+    value = string_list(@loader.get("excludes"))
+    @excludes = value
+    value
+  end
+
+  def languages : Array(Language)
+    cached = @languages
+    return cached unless cached.nil?
+
+    result = [] of Language
+    languages_any = @loader.get("languages")
+    if languages_any
+      if definitions = languages_any.as_h?
+        definitions.each do |name_any, arguments_any|
+          name = name_any.as_s
+          key = name.size > 0 ? name[0, 1] : name
+          includes_for_language = [] of String
+          hashbangs = [] of String
+          locales = [] of String
+          addable = true
+
+          if arguments = arguments_any.as_h?
+            if explicit_key = arguments[Any.new("key")]?
+              key = explicit_key.as_s
+            end
+            includes_for_language = string_list(arguments[Any.new("includes")]?)
+            hashbangs = string_list(arguments[Any.new("hashbangs")]?)
+            if locale = arguments[Any.new("locale")]?
+              if many = locale.as_a?
+                locales = many.map(&.as_s)
+              elsif one = locale.as_s?
+                locales = [one]
+              end
+            end
+            if addable_value = arguments[Any.new("addable")]?
+              addable = addable_value.as_bool
+            end
+          end
+
+          result << Language.new(
+            name,
+            key,
+            includes_for_language,
+            hashbangs,
+            locales,
+            addable,
+            @pwd
+          )
+        end
+      end
+    end
+
+    @languages = result
+    result
+  end
+
+  def languages_for(file : File) : Array(Language)
+    result = [] of Language
+    languages.each do |language|
+      result << language if language.matches?(file)
+    end
+    result
+  end
+
+  def wordlists_for(file : File) : Array(Wordlist)
+    result = [] of Wordlist
+    languages_for(file).each do |language|
+      language.wordlists.each { |wordlist| result << wordlist }
+    end
+    result
+  end
+
+  # Every problem, each on its own line, ready to be printed red.
+  def validation_errors(interactive : Bool, stdin_is_tty : Bool) : Array(String)
+    errors = [] of String
+
+    if interactive && @parallel
+      errors << "CLI error: --interactive is incompatible with --parallel"
+    end
+    if interactive && !stdin_is_tty
+      errors << "CLI error: --interactive is unavailable in a non-interactive terminal"
+    end
+
+    conflicts = Hash(String, Array(Language)).new
+    languages.each do |language|
+      next unless language.addable?
+      group = conflicts[language.key]?
+      if group
+        group << language
+      else
+        conflicts[language.key] = [language]
+      end
+    end
+    conflicts.each_value do |group|
+      next unless group.size > 1
+      names = group.map(&.name).join(" & ")
+      errors << "Config error: #{names} share the same language key (#{group[0].key}). Please define one to be different with `key:`"
+    end
+
+    languages.each do |language|
+      next unless language.key.size > 1
+      errors << "Config error: #{language.name} defines a key that is too long (#{language.key}). Please change it to be a single character"
+    end
+
+    errors
+  end
+
+  private def int_value(key : String, fallback : Int32) : Int32
+    value = @loader.get(key)
+    return fallback if value.nil?
+    value.as_i.to_i32
+  end
+
+  private def string_list(value : Any?) : Array(String)
+    return [] of String if value.nil?
+    many = value.as_a?
+    return [] of String if many.nil?
+    many.map(&.as_s)
+  end
+end

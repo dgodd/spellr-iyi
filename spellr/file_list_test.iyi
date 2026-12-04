@@ -1,0 +1,61 @@
+module spellr/file_list_test
+
+import spellr/test_helper::{temp_dir, write_file}
+import spellr/config::{Config}
+import spellr/file_list::{FileList}
+
+def setup(name : String) : String
+  dir = temp_dir(name)
+  write_file(dir, "foo.rb", "")
+  write_file(dir, "foo/bar.txt", "")
+  write_file(dir, "spec/foo_spec.rb", "")
+  dir
+end
+
+def paths(dir : String, patterns : Array(String) = [] of String) : Array(String)
+  FileList.new(patterns, Config.new(dir)).to_a.map(&.relative_path).sorted
+end
+
+test "lists everything" do
+  dir = setup("file-list-all")
+  assert_eq ["foo.rb", "foo/bar.txt", "spec/foo_spec.rb"], paths(dir)
+end
+
+test "filters with a glob" do
+  dir = setup("file-list-glob")
+  assert_eq ["foo.rb", "spec/foo_spec.rb"], paths(dir, ["*.rb"])
+  assert_eq ["spec/foo_spec.rb"], paths(dir, ["*_spec.rb"])
+end
+
+test "honours .gitignore, including a negation" do
+  dir = setup("file-list-gitignore")
+  ::File.write(dir + "/.gitignore", "foo*\n!spec/foo*\n")
+  assert_eq [".gitignore", "spec/foo_spec.rb"], paths(dir)
+end
+
+test "honours excludes" do
+  dir = setup("file-list-excludes")
+  ::File.write(dir + "/.spellr.yml", "excludes:\n  - foo.rb\n  - '*.txt'\n")
+  # The config file itself is not excluded, so it is listed too.
+  assert_eq [".spellr.yml", "spec/foo_spec.rb"], paths(dir)
+end
+
+test "suppresses all rules" do
+  dir = setup("file-list-suppress")
+  ::File.write(dir + "/.spellr.yml", "excludes:\n  - foo.rb\n  - '*.txt'\n")
+  config = Config.new(dir)
+  config.suppress_file_rules = true
+  result = FileList.new([] of String, config).to_a.map(&.relative_path).sorted
+  assert_eq [".spellr.yml", "foo.rb", "foo/bar.txt", "spec/foo_spec.rb"], result
+end
+
+test "default exclusions apply to an explicit path" do
+  dir = temp_dir("file-list-default")
+  write_file(dir, ".git/COMMIT_EDITMSG", "")
+  assert_eq [] of String, paths(dir, [".git/COMMIT_EDITMSG"])
+
+  config = Config.new(dir)
+  config.suppress_file_rules = true
+  result = FileList.new([".git/COMMIT_EDITMSG"], config).to_a.map(&.relative_path)
+  assert_eq [".git/COMMIT_EDITMSG"], result
+end

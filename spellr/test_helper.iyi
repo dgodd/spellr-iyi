@@ -1,0 +1,43 @@
+# Shared scaffolding for the tests: a directory per test and a tokenizer
+# over a string.
+module spellr/test_helper
+
+import std/dir::{Dir}
+import std/file_utils::{FileUtils}
+import spellr/config::{Config}
+import spellr/file::{File}
+import spellr/tokenizer::{Tokenizer}
+
+pub def temp_dir(name : String) : String
+  path = "/tmp/spellr-iyi-tests/" + name
+  FileUtils.rm_rf(path) if Dir.exists?(path)
+  Dir.mkdir_p(path)
+  path
+end
+
+pub def write_file(dir : String, name : String, body : String) : File
+  full = dir + "/" + name
+  at = full.rindex('/')
+  if at
+    Dir.mkdir_p(full[0, at])
+  end
+  ::File.write(full, body)
+  File.new(full, dir)
+end
+
+pub def empty_config(name : String = "empty-config") : Config
+  Config.new(temp_dir(name))
+end
+
+pub def tokenizer_for(text : String, config : Config? = nil, name : String = "tokens") : Tokenizer
+  actual = config || empty_config
+  dir = temp_dir(name)
+  file = write_file(dir, "check.txt", text)
+  Tokenizer.new(file, actual)
+end
+
+pub def terms(text : String, config : Config? = nil, name : String = "tokens") : Array(String)
+  result = [] of String
+  tokenizer_for(text, config, name).each_token { |token| result << token.to_s }
+  result
+end

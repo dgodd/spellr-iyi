@@ -1,0 +1,17 @@
+module spellr/possible_key_test
+
+import spellr/key_tuner/possible_key::{PossibleKey}
+import spellr/key_tuner/naive_bayes::{NaiveBayes}
+
+test "might not be a character set" do
+  assert_nil PossibleKey.new("café").character_set
+  assert_eq 0, PossibleKey.new("café").character_set_total
+end
+
+test "classifies character sets" do
+  bayes = NaiveBayes.shared(5)
+  assert_eq false, bayes.key?("café")
+  assert_eq false, bayes.key?("a7cé2xX")
+  assert_eq true, bayes.key?("XXXX1345ZZZZ1")
+  assert_eq true, bayes.key?("xxxx1345zzzz")
+end

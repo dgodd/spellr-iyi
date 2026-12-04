@@ -1,0 +1,70 @@
+# Jaro-Winkler similarity, the classic formulation: Jaro's three ratios,
+# then Winkler's prefix bonus for a shared start, applied only above 0.7.
+module spellr/jaro_winkler
+
+import std/text
+
+pub def similarity(first : String, second : String) : Float64
+  return 1.0 if first == second
+
+  a = first.chars
+  b = second.chars
+  a_size = a.size
+  b_size = b.size
+  return 0.0 if a_size == 0 || b_size == 0
+
+  longest = a_size > b_size ? a_size : b_size
+  window = longest // 2 - 1
+  window = 0 if window < 0
+
+  a_matched = Array(Bool).new(a_size, false)
+  b_matched = Array(Bool).new(b_size, false)
+
+  matches = 0
+  i = 0
+  while i < a_size
+    start = i - window
+    start = 0 if start < 0
+    stop = i + window + 1
+    stop = b_size if stop > b_size
+    j = start
+    while j < stop
+      if !b_matched[j] && a[i] == b[j]
+        a_matched[i] = true
+        b_matched[j] = true
+        matches = matches + 1
+        break
+      end
+      j = j + 1
+    end
+    i = i + 1
+  end
+  return 0.0 if matches == 0
+
+  transpositions = 0
+  k = 0
+  i = 0
+  while i < a_size
+    if a_matched[i]
+      while !b_matched[k]
+        k = k + 1
+      end
+      transpositions = transpositions + 1 if a[i] != b[k]
+      k = k + 1
+    end
+    i = i + 1
+  end
+  transpositions = transpositions // 2
+
+  m = matches.to_f64
+  jaro = (m / a_size + m / b_size + (m - transpositions) / m) / 3.0
+  return jaro unless jaro > 0.7
+
+  prefix = 0
+  limit = a_size < b_size ? a_size : b_size
+  limit = 4 if limit > 4
+  while prefix < limit && a[prefix] == b[prefix]
+    prefix = prefix + 1
+  end
+  jaro + prefix * 0.1 * (1.0 - jaro)
+end

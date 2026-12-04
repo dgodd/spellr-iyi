@@ -1,0 +1,10 @@
+# List the files instead of checking them.
+module spellr/check_dry_run
+
+import spellr/check::{Check}
+
+pub class CheckDryRun < Check
+  def check : Nil
+    files.each { |file| @reporter.puts(file.relative_path) }
+  end
+end

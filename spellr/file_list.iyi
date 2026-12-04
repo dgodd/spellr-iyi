@@ -1,0 +1,106 @@
+# The files to check: everything under the working directory, honouring
+# the configured excludes and includes and the project's `.gitignore`,
+# unless the rules are suppressed.
+module spellr/file_list
+
+import std/dir::{Dir}
+import std/text
+import spellr/file::{File}
+import spellr/config::{Config}
+import spellr/pattern::{PatternSet}
+
+pub class FileList
+  def initialize(@patterns : Array(String), @config : Config)
+  end
+
+  def to_a : Array(File)
+    root = @config.pwd
+    ignore = build_ignore_rules
+    allow = build_include_rules
+
+    candidates = [] of String
+    if @patterns.empty?
+      collect_directory(root, candidates)
+    else
+      @patterns.each { |pattern| expand(pattern, root, candidates) }
+    end
+
+    chosen = [] of String
+    candidates.each do |path|
+      relative = relative_path(path, root)
+      next if !@config.suppress_file_rules && ignore.ignores?(relative)
+      next if !allow.empty? && !allow.allows?(relative)
+      chosen << path unless chosen.includes?(path)
+    end
+    chosen.sorted.map { |path| File.new(path, root) }
+  end
+
+  private def build_ignore_rules : PatternSet
+    return PatternSet.new([] of String) if @config.suppress_file_rules
+    patterns = @config.excludes.dup
+    gitignore_path = @config.pwd + "/.gitignore"
+    if ::File.exists?(gitignore_path)
+      ::File.read(gitignore_path).lines.each do |line|
+        stripped = line.strip
+        next if stripped.empty? || stripped.starts_with?("#")
+        patterns << stripped
+      end
+    end
+    PatternSet.new(patterns)
+  end
+
+  private def build_include_rules : PatternSet
+    return PatternSet.new([] of String) if @config.suppress_file_rules
+    PatternSet.new(@config.includes)
+  end
+
+  private def collect_directory(directory : String, result : Array(String)) : Nil
+    ignore = build_ignore_rules
+    Dir.children(directory).sorted.each do |name|
+      full = directory.ends_with?("/") ? directory + name : directory + "/" + name
+      relative = relative_path(full, @config.pwd)
+      info = ::File.info?(full, follow_symlinks: false)
+      next if info.nil?
+      if info.symlink?
+        next if !@config.suppress_file_rules && ignore.ignores?(relative)
+        result << full
+      elsif info.directory?
+        next if !@config.suppress_file_rules && ignore.ignores?(relative, true)
+        collect_directory(full, result)
+      else
+        next if !@config.suppress_file_rules && ignore.ignores?(relative)
+        result << full
+      end
+    end
+  end
+
+  private def expand(pattern : String, root : String, result : Array(String)) : Nil
+    absolute = pattern.starts_with?("/") ? pattern : root + "/" + pattern
+    info = ::File.info?(absolute, follow_symlinks: false)
+    if info
+      if info.directory? && !info.symlink?
+        collect_directory(absolute, result)
+      else
+        result << absolute
+      end
+      return
+    end
+
+    if pattern.starts_with?("/") || pattern.includes?("/")
+      Dir.glob(absolute).each { |path| result << path }
+    else
+      # A bare pattern matches a file name at any depth, as a gitignore
+      # pattern does.
+      Dir.glob(root + "/**/" + pattern).each { |path| result << path }
+    end
+  end
+
+  private def relative_path(full : String, root : String) : String
+    prefix = root.ends_with?("/") ? root : root + "/"
+    if full.starts_with?(prefix)
+      full[prefix.bytesize, full.bytesize - prefix.bytesize]
+    else
+      full
+    end
+  end
+end

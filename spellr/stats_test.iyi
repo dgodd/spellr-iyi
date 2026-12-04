@@ -1,0 +1,38 @@
+module spellr/stats_test
+
+import std/math::{Math}
+
+import spellr/key_tuner/stats::{mean, minimum, maximum, variance, standard_deviation, gaussian_probability}
+
+test "mean" do
+  assert_eq 2.0, mean([1, 2, 3])
+  assert_in_delta 1.5, mean([1, 2]), 0.000001
+  assert_in_delta 1.5, mean([1.0, 2.0]), 0.000001
+  assert_eq 0.0, mean([] of Int32)
+end
+
+test "minimum and maximum" do
+  assert_eq 1.0, minimum([1, 2, 3])
+  assert_eq 3.0, maximum([1, 2, 3])
+  assert_eq 0.0, minimum([] of Int32)
+  assert_eq 0.0, maximum([] of Int32)
+end
+
+test "variance" do
+  assert_in_delta 2.8888888, variance([1, 2, 5]), 0.000001
+  assert_in_delta 3.49555555, variance([1.1, 2.2, 5.5]), 0.000001
+  assert_eq 0.0, variance([] of Int32)
+end
+
+test "standard deviation" do
+  assert_in_delta 1.699673171197595, standard_deviation([1, 2, 5]), 0.000001
+  assert_eq 0.0, standard_deviation([] of Int32)
+end
+
+test "gaussian probability" do
+  assert_eq 1.0, gaussian_probability(1.0, 0.0, 1.0, 0.0)
+  assert_eq 0.0, gaussian_probability(0.0, 0.0, 1.0, 0.0)
+  assert_in_delta 1.2000389484301361, gaussian_probability(0.9, Math.sqrt(0.1), 1.0, 0.1), 0.000001
+  assert_in_delta 0.008500366602520345, gaussian_probability(0.0, Math.sqrt(0.1), 1.0, 0.1), 0.000001
+  assert_in_delta 0.0, gaussian_probability(1000.0, Math.sqrt(0.1), 1.0, 0.1), 0.000001
+end

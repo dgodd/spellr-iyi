@@ -1,0 +1,76 @@
+module spellr/config_test
+
+import spellr/test_helper::{temp_dir}
+import spellr/config::{Config}
+
+test "defaults" do
+  dir = temp_dir("config-defaults")
+  config = Config.new(dir)
+  assert_eq 3, config.word_minimum_length
+  assert_eq 5, config.key_heuristic_weight
+  assert_eq 6, config.key_minimum_length
+  assert_includes config.languages.map(&.name), "english"
+end
+
+test "a project file overrides the default" do
+  dir = temp_dir("config-override")
+  ::File.write(dir + "/.spellr.yml", "word_minimum_length: 2\nkey_heuristic_weight: 1\nkey_minimum_length: 21\n")
+  config = Config.new(dir)
+  assert_eq 2, config.word_minimum_length
+  assert_eq 1, config.key_heuristic_weight
+  assert_eq 21, config.key_minimum_length
+end
+
+test "arrays union and hashes merge" do
+  dir = temp_dir("config-merge")
+  ::File.write(dir + "/.spellr.yml", "includes:\n  - '*.*'\nexcludes:\n  - '*.rb'\nlanguages:\n  french: {}\n")
+  config = Config.new(dir)
+  assert_includes config.includes, "*.*"
+  assert_includes config.excludes, "*.rb"
+  names = config.languages.map(&.name)
+  assert_includes names, "french"
+  assert_includes names, "english"
+end
+
+test "complains about conflicting implicit keys" do
+  dir = temp_dir("config-conflict")
+  ::File.write(dir + "/.spellr.yml", "languages:\n  ruby: {}\n  russian: {}\n")
+  config = Config.new(dir)
+  errors = config.validation_errors(false, true)
+  assert_includes errors,
+    "Config error: ruby & russian share the same language key (r). Please define one to be different with `key:`"
+end
+
+test "complains about conflicting explicit keys" do
+  dir = temp_dir("config-conflict-explicit")
+  ::File.write(dir + "/.spellr.yml", "languages:\n  english: {}\n  spanish:\n    key: e\n")
+  config = Config.new(dir)
+  errors = config.validation_errors(false, true)
+  assert_includes errors,
+    "Config error: english & spanish share the same language key (e). Please define one to be different with `key:`"
+end
+
+test "complains about multicharacter keys" do
+  dir = temp_dir("config-long-keys")
+  ::File.write(dir + "/.spellr.yml", "languages:\n  english:\n    key: en\n  ruby:\n    key: ru\n")
+  config = Config.new(dir)
+  errors = config.validation_errors(false, true)
+  assert_eq [
+    "Config error: english defines a key that is too long (en). Please change it to be a single character",
+    "Config error: ruby defines a key that is too long (ru). Please change it to be a single character",
+  ], errors
+end
+
+test "interactive and parallel cannot combine" do
+  dir = temp_dir("config-interactive")
+  config = Config.new(dir)
+  errors = config.validation_errors(true, true)
+  assert_includes errors, "CLI error: --interactive is incompatible with --parallel"
+end
+
+test "interactive needs a terminal" do
+  dir = temp_dir("config-terminal")
+  config = Config.new(dir)
+  errors = config.validation_errors(true, false)
+  assert_includes errors, "CLI error: --interactive is unavailable in a non-interactive terminal"
+end

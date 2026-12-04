@@ -1,0 +1,104 @@
+module spellr/token_test
+
+import spellr/test_helper::{temp_dir, write_file, empty_config}
+import spellr/config::{Config}
+import spellr/tokenizer::{Tokenizer}
+import spellr/token::{Token, CaseMethod}
+
+BODY = "first line\n  second line\n🤷🏼‍♀️ 🇳🇿 char vs byte\ncafé"
+
+def tokens_for(body : String) : Array(Token)
+  dir = temp_dir("token-locations")
+  file = write_file(dir, "foo", body)
+  tokenizer = Tokenizer.new(file, Config.new(dir))
+  result = [] of Token
+  tokenizer.each_token { |token| result << token }
+  result
+end
+
+test "tracks newlines" do
+  tokens = tokens_for("first line\nsecond line")
+  assert_eq [{1, 0}, {1, 6}, {2, 0}, {2, 7}], tokens.map(&.coordinates)
+end
+
+test "tracks blank lines" do
+  tokens = tokens_for("first line\n\nsecond line")
+  assert_eq [{1, 0}, {1, 6}, {3, 0}, {3, 7}], tokens.map(&.coordinates)
+end
+
+test "tracks windows newlines" do
+  tokens = tokens_for("first line\r\nsecond line")
+  assert_eq [{1, 0}, {1, 6}, {2, 0}, {2, 7}], tokens.map(&.coordinates)
+end
+
+test "locations of an ascii file" do
+  tokens = tokens_for(BODY)
+  assert_eq 1, tokens[0].location.line_number
+  assert_eq 0, tokens[0].location.char_offset
+  assert_eq 0, tokens[0].location.byte_offset
+  assert_eq 0, tokens[0].location.absolute_char_offset
+  assert_eq 0, tokens[0].location.absolute_byte_offset
+
+  assert_eq 6, tokens[1].location.char_offset
+  char_end = tokens[1].location.char_offset + tokens[1].text.size
+  assert_eq({6, 10}, {tokens[1].location.char_offset, char_end})
+
+  assert_eq 2, tokens[2].location.line_number
+  assert_eq 2, tokens[2].location.char_offset
+  assert_eq 13, tokens[2].location.absolute_char_offset
+  assert_eq 13, tokens[2].location.absolute_byte_offset
+
+  assert_eq 3, tokens[4].location.line_number
+  assert_eq 9, tokens[4].location.char_offset
+  assert_eq 27, tokens[4].location.byte_offset
+  assert_eq 34, tokens[4].location.absolute_char_offset
+  assert_eq 52, tokens[4].location.absolute_byte_offset
+
+  assert_eq 17, tokens[5].location.char_offset
+  assert_eq 35, tokens[5].location.byte_offset
+  assert_eq 42, tokens[5].location.absolute_char_offset
+  assert_eq 60, tokens[5].location.absolute_byte_offset
+
+  assert_eq 4, tokens[6].location.line_number
+  assert_eq 0, tokens[6].location.char_offset
+  assert_eq 0, tokens[6].location.byte_offset
+  assert_eq 47, tokens[6].location.absolute_char_offset
+  assert_eq 65, tokens[6].location.absolute_byte_offset
+  assert_eq 4, tokens[6].text.size
+  assert_eq 5, tokens[6].text.bytesize
+end
+
+test "case method" do
+  assert_eq CaseMethod::Downcase, Token.new("word").case_method
+  assert_eq CaseMethod::Capitalize, Token.new("Word").case_method
+  assert_eq CaseMethod::Upcase, Token.new("WORD").case_method
+  assert_eq CaseMethod::Itself, Token.new("WoRD").case_method
+  assert_eq CaseMethod::Itself, Token.new("مرحبا").case_method
+end
+
+test "replaces a token at the beginning" do
+  dir = temp_dir("token-replace")
+  file = write_file(dir, "foo", BODY)
+  tokens = [] of Token
+  Tokenizer.new(file, Config.new(dir)).each_token { |token| tokens << token }
+  tokens[0].replace("initial")
+  assert_eq "initial line\n  second line\n🤷🏼‍♀️ 🇳🇿 char vs byte\ncafé", file.read
+end
+
+test "replaces a token after a multibyte character" do
+  dir = temp_dir("token-replace-multibyte")
+  file = write_file(dir, "foo", BODY)
+  tokens = [] of Token
+  Tokenizer.new(file, Config.new(dir)).each_token { |token| tokens << token }
+  tokens[4].replace("character")
+  assert_eq "first line\n  second line\n🤷🏼‍♀️ 🇳🇿 character vs byte\ncafé", file.read
+end
+
+test "replaces the last multibyte token" do
+  dir = temp_dir("token-replace-last")
+  file = write_file(dir, "foo", BODY)
+  tokens = [] of Token
+  Tokenizer.new(file, Config.new(dir)).each_token { |token| tokens << token }
+  tokens[6].replace("cafe")
+  assert_eq "first line\n  second line\n🤷🏼‍♀️ 🇳🇿 char vs byte\ncafe", file.read
+end

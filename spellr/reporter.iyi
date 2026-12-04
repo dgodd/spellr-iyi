@@ -1,0 +1,40 @@
+# The ordinary report: one line per word, then the totals, then the command
+# that would fix them interactively.
+module spellr/reporter
+
+import std/text
+import spellr/base_reporter::{BaseReporter}
+import spellr/output::{Output}
+import spellr/config::{Config}
+import spellr/token::{Token}
+
+pub class Reporter < BaseReporter
+  @filenames : Hash(String, Bool)
+
+  def initialize(output : Output, config : Config)
+    super(output, config)
+    @filenames = {} of String => Bool
+  end
+
+  def finish : Nil
+    warn("\n")
+    print_count("checked", "file", "checked")
+    print_count("total", "error", "found")
+    interactive_command if counts["total"] > 0
+  end
+
+  def call(token : Token) : Token?
+    super(token)
+    @filenames[token.location.file.relative_path] = true
+    increment("total")
+    nil
+  end
+
+  private def interactive_command : Nil
+    warn("\nto add or replace words interactively, run:")
+    command = "spellr --interactive"
+    names = @filenames.keys.sorted
+    command = command + " " + names.join(" ") if names.size <= 20
+    warn("  " + command)
+  end
+end

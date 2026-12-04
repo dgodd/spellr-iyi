@@ -1,0 +1,50 @@
+# Small statistics used by the naive-Bayes key heuristic.
+module spellr/key_tuner/stats
+
+import std/math::{Math}
+
+pub def mean(values : Array(T)) : Float64 forall T
+  return 0.0 if values.empty?
+  total = 0.0
+  values.each { |value| total = total + value.to_f64 }
+  total / values.size
+end
+
+pub def minimum(values : Array(T)) : Float64 forall T
+  return 0.0 if values.empty?
+  values.min_by { |value| value.to_f64 }.to_f64
+end
+
+pub def maximum(values : Array(T)) : Float64 forall T
+  return 0.0 if values.empty?
+  values.max_by { |value| value.to_f64 }.to_f64
+end
+
+pub def variance(values : Array(T)) : Float64 forall T
+  return 0.0 if values.empty?
+  average = mean(values)
+  total = 0.0
+  values.each do |value|
+    difference = average - value.to_f64
+    total = total + difference * difference
+  end
+  total / values.size
+end
+
+pub def standard_deviation(values : Array(T)) : Float64 forall T
+  Math.sqrt(variance(values))
+end
+
+pub def gaussian_probability(
+  value : Float64,
+  standard_deviation : Float64,
+  mean : Float64,
+  variance : Float64,
+) : Float64
+  # A class whose feature never varied is a yes-or-no answer.
+  return (mean == value ? 1.0 : 0.0) if standard_deviation == 0.0
+
+  difference = value - mean
+  exponent = -(difference * difference) / (2.0 * variance)
+  (1.0 / Math.sqrt(2.0 * Math::PI * variance)) * Math.exp(exponent)
+end

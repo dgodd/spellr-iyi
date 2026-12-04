@@ -1,0 +1,26 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install iyi
+      run: |
+        curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    - name: Build
+      run: iyi build spellr.iyi -o spellr-bin
+    - name: Test
+      run: iyi test
+    - name: Check
+      run: iyi check spellr.iyi
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - run: docker build -t spellr .
+    - run: docker run --rm spellr --version

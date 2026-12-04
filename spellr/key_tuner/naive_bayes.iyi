@@ -1,0 +1,102 @@
+# The naive-Bayes classifier that decides whether a run of characters looks
+# like a key rather than a word. Lifted in shape from the article linked in
+# the Ruby original; the maths is the same.
+module spellr/key_tuner/naive_bayes
+
+import std/yaml::{YAML}
+import spellr/key_tuner/possible_key::{PossibleKey}
+import spellr/key_tuner/stats::*
+import spellr/paths::{classifier_data_path}
+
+pub struct FeatureStats
+  getter standard_deviation : Float64
+  getter mean : Float64
+  getter variance : Float64
+
+  def initialize(@standard_deviation : Float64, @mean : Float64, @variance : Float64)
+  end
+end
+
+pub class NaiveBayes
+  @@shared : Hash(Int32, NaiveBayes)?
+
+  # One classifier per heuristic weight, so several tokenizers share the
+  # parsed artefact and the classification cache.
+  def self.shared(heuristic_weight : Int32) : NaiveBayes
+    cache = @@shared
+    if cache.nil?
+      cache = {} of Int32 => NaiveBayes
+      @@shared = cache
+    end
+    existing = cache[heuristic_weight]?
+    return existing unless existing.nil?
+    created = NaiveBayes.new(heuristic_weight: heuristic_weight)
+    cache[heuristic_weight] = created
+    created
+  end
+
+  getter feature_set : Hash(String, Hash(String, FeatureStats))
+  getter num_classes : Int32
+  getter classes : Array(String)
+  getter features : Array(String)
+  getter heuristic_weight : Float64
+
+  @cache : Hash(String, Bool)
+
+  def initialize(path : String? = nil, heuristic_weight : Int32 = 5)
+    @cache = {} of String => Bool
+    @heuristic_weight = 10.0 ** heuristic_weight
+    source = path || classifier_data_path
+
+    document = YAML.parse(::File.read(source))
+    @num_classes = document[":num_classes"].as_i.to_i32
+    @classes = document[":classes"].as_a.map(&.as_s)
+    @features = document[":features"].as_a.map(&.as_s)
+
+    @feature_set = {} of String => Hash(String, FeatureStats)
+    all = document[":feature_set"]
+    @classes.each do |class_name|
+      statistics = {} of String => FeatureStats
+      all[class_name].as_h.each do |feature_key, values|
+        statistics[feature_key.as_s] = FeatureStats.new(
+          values[":standard_deviation"].as_f,
+          values[":mean"].as_f,
+          values[":variance"].as_f
+        )
+      end
+      @feature_set[class_name] = statistics
+    end
+  end
+
+  def key?(string : String) : Bool
+    cached = @cache[string]?
+    return cached unless cached.nil?
+
+    answer = classify(PossibleKey.new(string).features).starts_with?("key")
+    @cache[string] = answer
+    answer
+  end
+
+  def feature_probability(feature : String, value : Float64, class_name : String) : Float64
+    statistics = @feature_set[class_name][feature]
+    gaussian_probability(value, statistics.standard_deviation, statistics.mean, statistics.variance)
+  end
+
+  def feature_multiplication(features : Hash(String, Float64), class_name : String) : Float64
+    result = 1.0
+    features.each do |feature, value|
+      result = result * feature_probability(feature, value, class_name)
+    end
+    result
+  end
+
+  def class_probability(features : Hash(String, Float64), class_name : String) : Float64
+    bayes = feature_multiplication(features, class_name)
+    bayes = bayes * @heuristic_weight if class_name.starts_with?("key_")
+    bayes * (1.0 / @num_classes)
+  end
+
+  def classify(features : Hash(String, Float64)) : String
+    @classes.max_by { |class_name| class_probability(features, class_name) }
+  end
+end

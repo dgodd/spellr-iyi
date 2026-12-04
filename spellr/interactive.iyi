@@ -1,0 +1,196 @@
+# Interactive checking, over lines: each unmatched word gets its suggestions
+# and a prompt, and the answer edits the file or the wordlists.
+#
+# The Ruby original reads single keystrokes through a raw terminal. iyi's
+# IO offers whole lines, so a command is a line here: `a`, `s`, `h`, a
+# suggestion's number, or `r <replacement>`. `S`, `R` and `a` behave as
+# before.
+module spellr/interactive
+
+import std/text
+import spellr/base_reporter::{BaseReporter}
+import spellr/output::{Output}
+import spellr/config::{Config}
+import spellr/token::{Token}
+import spellr/language::{Language}
+import spellr/wordlist::{Wordlist}
+import spellr/suggester::{suggestions}
+import spellr/string_format::{red, green, bold, key, lighten}
+
+pub class Interactive < BaseReporter
+  @global_skips : Hash(String, Bool)
+  @global_replacements : Hash(String, String)
+  @stopped : Bool
+
+  def initialize(output : Output, config : Config)
+    super(output, config)
+    @global_skips = {} of String => Bool
+    @global_replacements = {} of String => String
+    @stopped = false
+  end
+
+  def finish : Nil
+    warn("\n")
+    print_count("checked", "file", "checked")
+    print_value(total, "error", "found")
+    print_count("total_skipped", "error", "skipped", hide_zero: true)
+    print_count("total_fixed", "error", "fixed", hide_zero: true)
+    print_count("total_added", "word", "added", hide_zero: true)
+  end
+
+  def call(token : Token) : Token?
+    return nil if @stopped
+
+    if replacement = @global_replacements[token.text]?
+      token.replace(replacement)
+      increment("total_fixed")
+      puts("Automatically replaced #{red token.text} with #{green replacement}")
+      return token
+    end
+    if @global_skips.has_key?(token.text)
+      puts("Automatically skipped #{red token.text}")
+      increment("total_skipped")
+      return nil
+    end
+
+    super(token)
+    suggested = suggestions(token, @config.wordlists_for(token.location.file), 5)
+    puts("Did you mean: #{number_suggestions(suggested)}") unless suggested.empty?
+    prompt(token, suggested)
+  end
+
+  private def total : Int32
+    counts["total_skipped"] + counts["total_fixed"] + counts["total_added"]
+  end
+
+  private def number_suggestions(suggested : Array(String)) : String
+    parts = [] of String
+    index = 1
+    suggested.each do |word|
+      parts << "#{key index.to_s} #{word}"
+      index = index + 1
+    end
+    parts.join(", ")
+  end
+
+  private def prompt(token : Token, suggested : Array(String)) : Token?
+    loop do
+      print("[a]dd, [r]eplace, [s]kip, [h]elp, [^C] to exit: ")
+      answer = @output.stdin.gets(chomp: true)
+      if answer.nil?
+        @stopped = true
+        return nil
+      end
+      choice = answer.strip
+      if number = as_suggestion(choice, suggested)
+        return replace_with_suggestion(token, suggested, number)
+      end
+      case choice
+      when "a", "A"
+        return token if add_to_wordlist(token)
+        return nil
+      when "s"
+        return skip(token)
+      when "S"
+        @global_skips[token.text] = true
+        return skip(token)
+      when "r", "R"
+        return prompt_replacement(token, suggested, choice == "R")
+      when "h", "?"
+        print_help
+      when "q"
+        exit 1
+      else
+        print("\a")
+      end
+    end
+  end
+
+  private def as_suggestion(choice : String, suggested : Array(String)) : Int32?
+    return nil if choice.empty?
+    choice.each_char do |char|
+      return nil unless char.digit?
+    end
+    number = choice.to_i? || 0
+    return nil if number < 1 || number > suggested.size
+    number
+  end
+
+  private def replace_with_suggestion(token : Token, suggested : Array(String), number : Int32) : Token?
+    replacement = suggested[number - 1]
+    replace_token(token, replacement)
+    token
+  end
+
+  private def prompt_replacement(token : Token, suggested : Array(String), global : Bool) : Token?
+    puts("")
+    puts("  #{lighten "[^C] to go back"}")
+    loop do
+      print("  Replace #{global ? "all " : ""}#{red token.text} with: ")
+      answer = @output.stdin.gets(chomp: true)
+      if answer.nil?
+        @stopped = true
+        return nil
+      end
+      replacement = answer.strip
+      if replacement.empty? || replacement == token.text
+        print("\a")
+        next
+      end
+      @global_replacements[token.text] = replacement if global
+      replace_token(token, replacement, global)
+      return token
+    end
+  end
+
+  private def replace_token(token : Token, replacement : String, global : Bool = false) : Nil
+    token.replace(replacement)
+    increment("total_fixed")
+    puts("Replaced #{global ? "all " : ""}#{red token.text} with #{green replacement}")
+  end
+
+  private def skip(token : Token) : Token?
+    increment("total_skipped")
+    puts("Skipped #{red token.text}")
+    nil
+  end
+
+  private def add_to_wordlist(token : Token) : Bool
+    addable = @config.languages_for(token.location.file).select { |language| language.addable? }
+    if addable.empty?
+      puts("No wordlist can take #{red token.text}")
+      return false
+    end
+
+    language = addable[0]
+    if addable.size > 1
+      addable.each { |candidate| puts("  #{key candidate.key} #{candidate.name}") }
+      puts("  [^#{bold "C"}] to go back")
+      print("  Add #{red token.text} to which wordlist? ")
+      answer = @output.stdin.gets(chomp: true)
+      return false if answer.nil?
+      chosen = addable.find { |candidate| candidate.key == answer.strip }
+      return false if chosen.nil?
+      language = chosen
+    end
+
+    wordlist = language.project_wordlist
+    wordlist << token.text
+    increment("total_added")
+    puts("\nAdded #{red token.text} to the #{bold language.name} wordlist")
+    true
+  end
+
+  private def print_help : Nil
+    puts("")
+    puts("#{key "1"} Replace the word with the numbered suggestion")
+    puts("#{key "a"} Add the word to a word list")
+    puts("#{key "r"} Replace the word")
+    puts("#{key "R"} Replace this and all future instances")
+    puts("#{key "s"} Skip the word")
+    puts("#{key "S"} Skip this and all future instances")
+    puts("#{key "h"} Show this help")
+    puts("[ctrl] + #{key "C"} Exit spellr")
+    puts("")
+  end
+end

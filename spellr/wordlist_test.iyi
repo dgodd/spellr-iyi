@@ -1,0 +1,42 @@
+module spellr/wordlist_test
+
+import spellr/test_helper::{temp_dir}
+import spellr/wordlist::{Wordlist}
+
+test "a missing wordlist contains nothing" do
+  dir = temp_dir("wordlist-missing")
+  wordlist = Wordlist.new(dir + "/wordlist")
+  assert_eq false, wordlist.includes?("bar")
+end
+
+test "membership is normalised and cached" do
+  dir = temp_dir("wordlist-membership")
+  ::File.write(dir + "/wordlist", "bar\nfoo\n")
+  wordlist = Wordlist.new(dir + "/wordlist")
+  assert_eq true, wordlist.includes?("bar")
+  assert_eq true, wordlist.includes?("bar")
+  assert_eq true, wordlist.includes?("BAR")
+  assert_eq false, wordlist.includes?("baz")
+  assert_eq false, wordlist.includes?("baz")
+  assert_eq false, wordlist.includes?("BAZ")
+end
+
+test "adding keeps the file sorted and creates it" do
+  dir = temp_dir("wordlist-add")
+  path = dir + "/wordlist"
+  wordlist = Wordlist.new(path)
+  wordlist << "zzz"
+  wordlist << "aaa"
+  wordlist << "MMM"
+  assert_eq "aaa\nmmm\nzzz\n", ::File.read(path)
+  assert_eq true, wordlist.includes?("mmm")
+end
+
+test "a new wordlist is touched into existence" do
+  dir = temp_dir("wordlist-touch")
+  path = dir + "/nested/wordlist"
+  wordlist = Wordlist.new(path)
+  assert_eq false, wordlist.exist?
+  wordlist.touch
+  assert_eq true, wordlist.exist?
+end

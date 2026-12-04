@@ -1,0 +1,37 @@
+# Try to fix each word with the best suggestion, and report what could not
+# be fixed.
+module spellr/autocorrect_reporter
+
+import spellr/base_reporter::{BaseReporter}
+import spellr/token::{Token}
+import spellr/wordlist::{Wordlist}
+import spellr/suggester::{suggestions}
+import spellr/string_format::{red, green}
+
+pub class AutocorrectReporter < BaseReporter
+  def finish : Nil
+    warn("\n")
+    print_count("checked", "file", "checked")
+    print_value(total, "error", "found")
+    print_count("total_fixed", "error", "fixed", hide_zero: true)
+    print_count("total_unfixed", "error", "unfixed", hide_zero: true)
+  end
+
+  def call(token : Token) : Token?
+    super(token)
+    wordlists = @config.wordlists_for(token.location.file)
+    replacement = suggestions(token, wordlists, 1).first?
+    unless replacement
+      increment("total_unfixed")
+      return nil
+    end
+    token.replace(replacement)
+    increment("total_fixed")
+    puts("Replaced #{red token.text} with #{green replacement}")
+    token
+  end
+
+  private def total : Int32
+    counts["total_unfixed"] + counts["total_fixed"]
+  end
+end

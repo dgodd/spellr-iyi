@@ -1,0 +1,44 @@
+# Where a run writes, and the counters and exit code it leaves behind.
+module spellr/output
+
+pub class Output
+  getter exit_code : Int32
+  getter counts : Hash(String, Int32)
+  getter stdin : IyiIO
+  getter stdout : IyiIO
+  getter stderr : IyiIO
+
+  def initialize(stdin : IyiIO = STDIN, stdout : IyiIO = STDOUT, stderr : IyiIO = STDERR)
+    @stdin = stdin
+    @stdout = stdout
+    @stderr = stderr
+    @exit_code = 0
+    @counts = Hash(String, Int32).new(0)
+  end
+
+  def exit_code=(value : Int32) : Nil
+    @exit_code = value unless value == 0
+  end
+
+  def increment(counter : String) : Nil
+    @counts[counter] = @counts[counter] + 1
+  end
+
+  def puts(text : String) : Nil
+    @stdout.puts(text)
+  end
+
+  def print(text : String) : Nil
+    @stdout.print(text)
+  end
+
+  # One line to standard error: a string that already ends in a newline is
+  # written as it is, as `Kernel#warn` does.
+  def warn(text : String) : Nil
+    if text.ends_with?("\n")
+      @stderr.write(text)
+    else
+      @stderr.write(text + "\n")
+    end
+  end
+end

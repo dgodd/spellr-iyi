@@ -1,0 +1,181 @@
+module spellr/feature_test
+
+import std/dir::{Dir}
+import std/io::{Memory}
+import spellr/test_helper::{temp_dir}
+import spellr/cli::{CLI}
+import spellr/output::{Output}
+import spellr/string_format::{red, aqua, green}
+
+HELP = [
+  "Usage: spellr [options] [files]",
+  "",
+  "    -w, --wordlist                   Outputs errors in wordlist format",
+  "    -q, --quiet                      Silences output",
+  "    -i, --interactive                Runs the spell check interactively",
+  "    -a, --autocorrect                Autocorrect errors",
+  "",
+  "        --[no-]parallel              Run in parallel or not, default --parallel",
+  "    -d, --dry-run                    List files to be checked",
+  "    -f, --suppress-file-rules        Suppress all configured, default, and gitignore include and exclude patterns",
+  "",
+  "    -c, --config FILENAME            Path to the config file (default ./.spellr.yml)",
+  "    -v, --version                    Returns the current version",
+  "    -h, --help                       Shows this message",
+].join("\n") + "\n"
+
+def run(argv : Array(String), dir : String) : Tuple(Int32, String, String)
+  standard_out = Memory.new
+  standard_err = Memory.new
+  status = CLI.new(argv, dir, Output.new(Memory.new, standard_out, standard_err)).run
+  {status, standard_out.to_s, standard_err.to_s}
+end
+
+def project(name : String) : String
+  dir = temp_dir(name)
+  Dir.mkdir_p(dir + "/.spellr_wordlists")
+  ::File.write(dir + "/.spellr_wordlists/english.txt", "ipsum\nlorem\n")
+  ::File.write(dir + "/check.txt", "lorem ipsum dolar\n\n  dolar amet\n")
+  dir
+end
+
+test "--help" do
+  dir = temp_dir("feature-help")
+  status, stdout_text, stderr_text = run(["--help"], dir)
+  assert_eq 0, status
+  assert_eq HELP, stdout_text
+  assert_eq "", stderr_text
+end
+
+test "--version" do
+  dir = temp_dir("feature-version")
+  status, stdout_text, _stderr_text = run(["--version"], dir)
+  assert_eq 0, status
+  assert_eq "0.12.0\n", stdout_text
+
+  status, stdout_text, _stderr_text = run(["-v"], dir)
+  assert_eq 0, status
+  assert_eq "0.12.0\n", stdout_text
+
+  status, stdout_text, _stderr_text = run(["--version", "--interactive"], dir)
+  assert_eq 0, status
+  assert_eq "0.12.0\n", stdout_text
+
+  status, stdout_text, _stderr_text = run(["-vi"], dir)
+  assert_eq 0, status
+  assert_eq "0.12.0\n", stdout_text
+
+  status, stdout_text, _stderr_text = run(["-v", "--version"], dir)
+  assert_eq 0, status
+  assert_eq "0.12.0\n", stdout_text
+end
+
+test "interactive and parallel conflict" do
+  dir = temp_dir("feature-parallel")
+  status, stdout_text, stderr_text = run(["--interactive", "--parallel"], dir)
+  assert_eq 1, status
+  assert_eq "", stdout_text
+  assert_includes stderr_text, "CLI error: --interactive is incompatible with --parallel"
+end
+
+test "missing config" do
+  dir = temp_dir("feature-missing-config")
+  path = dir + "/nope.yml"
+  status, stdout_text, stderr_text = run(["--config=#{path}"], dir)
+  assert_eq 1, status
+  assert_eq "", stdout_text
+  assert_eq red("Config error: #{path} not found or not readable") + "\n", stderr_text
+end
+
+test "config conflicts" do
+  dir = temp_dir("feature-config-conflict")
+  ::File.write(dir + "/.spellr.yml", "languages:\n  ruby: {}\n  russian: {}\n")
+  status, stdout_text, stderr_text = run(["--config=#{dir}/.spellr.yml"], dir)
+  assert_eq 1, status
+  assert_eq "", stdout_text
+  assert_eq red("Config error: ruby & russian share the same language key (r). Please define one to be different with `key:`") + "\n", stderr_text
+end
+
+test "dry run lists the files" do
+  dir = project("feature-dry-run")
+  status, stdout_text, stderr_text = run(["--dry-run"], dir)
+  assert_eq 0, status
+  assert_eq "check.txt\n", stdout_text
+  assert_eq "", stderr_text
+end
+
+test "normal report" do
+  dir = project("feature-normal")
+  status, stdout_text, stderr_text = run([] of String, dir)
+  assert_eq 1, status
+  assert_eq(
+    "#{aqua "check.txt:1:12"} lorem ipsum #{red "dolar"}\n" \
+    "#{aqua "check.txt:3:2"} #{red "dolar"} amet\n" \
+    "#{aqua "check.txt:3:8"} dolar #{red "amet"}\n",
+    stdout_text
+  )
+  assert_eq(
+    "\n1 file checked\n3 errors found\n\nto add or replace words interactively, run:\n" \
+    "  spellr --interactive check.txt\n",
+    stderr_text
+  )
+end
+
+test "wordlist report" do
+  dir = project("feature-wordlist")
+  status, stdout_text, stderr_text = run(["--wordlist"], dir)
+  assert_eq 1, status
+  assert_eq "amet\ndolar\n", stdout_text
+  assert_eq "", stderr_text
+end
+
+test "quiet" do
+  dir = project("feature-quiet")
+  status, stdout_text, stderr_text = run(["--quiet"], dir)
+  assert_eq 1, status
+  assert_eq "", stdout_text
+  assert_eq "", stderr_text
+end
+
+test "autocorrect" do
+  dir = project("feature-autocorrect")
+  status, stdout_text, stderr_text = run(["-a"], dir)
+  assert_eq 0, status
+  assert_eq(
+    "#{aqua "check.txt:1:12"} lorem ipsum #{red "dolar"}\n" \
+    "Replaced #{red "dolar"} with #{green "dollar"}\n" \
+    "#{aqua "check.txt:3:2"} #{red "dolar"} amet\n" \
+    "Replaced #{red "dolar"} with #{green "dollar"}\n" \
+    "#{aqua "check.txt:3:9"} dollar #{red "amet"}\n" \
+    "Replaced #{red "amet"} with #{green "ament"}\n",
+    stdout_text
+  )
+  assert_eq "\n1 file checked\n3 errors found\n3 errors fixed\n", stderr_text
+  assert_eq "lorem ipsum dollar\n\n  dollar ament\n", ::File.read(dir + "/check.txt")
+end
+
+test "autocorrect leaves an unfixable word alone" do
+  dir = project("feature-unfixable")
+  ::File.write(dir + "/check.txt", "thiswordisoutsidethethreshould\n")
+  status, stdout_text, stderr_text = run(["-a"], dir)
+  assert_eq 1, status
+  assert_eq "#{aqua "check.txt:1:0"} #{red "thiswordisoutsidethethreshould"}\n", stdout_text
+  assert_eq "\n1 file checked\n1 error found\n1 error unfixed\n", stderr_text
+end
+
+test "a hashbang gives a file its language" do
+  dir = temp_dir("feature-hashbang")
+  ::File.write(dir + "/test.rb", "\"string\".casecmp \"STRING\"\n")
+  ::File.write(dir + "/test_bin_ruby", "#!/bin/ruby\n\"string\".casecmp \"STRING\"\n")
+  ::File.write(dir + "/test_control.txt", "\"string\".casecmp \"STRING\"\n")
+  ::File.write(dir + "/test_control_no_ext", "\"string\".casecmp \"STRING\"\n")
+  ::File.write(dir + "/empty_no_ext", "")
+
+  status, stdout_text, stderr_text = run([] of String, dir)
+  assert_eq 1, status
+  assert_includes stdout_text, "#{aqua "test_control.txt:1:9"} \"string\".#{red "casecmp"} \"STRING\"\n"
+  assert_includes stdout_text, "#{aqua "test_control_no_ext:1:9"} \"string\".#{red "casecmp"} \"STRING\"\n"
+  assert_ne stdout_text.includes?("test_bin_ruby:2:9"), true
+  assert_ne stdout_text.includes?("test.rb:1:9"), true
+  assert_includes stderr_text, "\n5 files checked\n2 errors found\n"
+end

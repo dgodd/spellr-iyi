@@ -1,0 +1,107 @@
+# Did-you-mean suggestions, along the lines of Ruby's DidYouMean: rank the
+# dictionary by Jaro-Winkler similarity, then narrow by edit distance.
+module spellr/suggester
+
+import std/text
+import spellr/token::{Token}
+import spellr/wordlist::{Wordlist}
+import spellr/suggestion::{Suggestion}
+import spellr/jaro_winkler::{similarity}
+import spellr/damerau_levenshtein::{distance}
+
+pub def suggestions(token : Token, wordlists : Array(Wordlist), limit : Int32 = 5) : Array(String)
+  term = token.normalized
+  threshold = term.size > 4 ? 0.834 : 0.77
+
+  candidates = [] of Suggestion
+  wordlists.each do |wordlist|
+    wordlist.each do |word|
+      score = similarity(word, term)
+      next unless score >= threshold
+      candidates << Suggestion.new(word, score)
+    end
+  end
+
+  unique = [] of Suggestion
+  seen = {} of String => Bool
+  candidates.each do |suggestion|
+    next if seen.has_key?(suggestion.word)
+    seen[suggestion.word] = true
+    unique << suggestion
+  end
+
+  unique.sort_in_place do |a, b|
+    if a.jaro_winkler_similarity > b.jaro_winkler_similarity
+      -1
+    elsif a.jaro_winkler_similarity < b.jaro_winkler_similarity
+      1
+    elsif a.word < b.word
+      -1
+    elsif b.word < a.word
+      1
+    else
+      0
+    end
+  end
+
+  reduced = reduce_suggestions(unique, term, limit)
+  result = [] of String
+  reduced.each { |suggestion| result << token.apply_case(suggestion.word) }
+  result
+end
+
+# The suggestions are computed natively, so there is no slow fallback to
+# skip; the name survives from the Ruby API.
+pub def slow? : Bool
+  false
+end
+
+pub def fast_suggestions(token : Token, wordlists : Array(Wordlist), limit : Int32 = 5) : Array(String)
+  slow? ? [] of String : suggestions(token, wordlists, limit)
+end
+
+private def reduce_suggestions(suggestions : Array(Suggestion), term : String, limit : Int32) : Array(Suggestion)
+  candidates = reduce_to_mistypes(suggestions, term, limit)
+  candidates = reduce_to_misspells(suggestions, term, limit) if candidates.empty?
+  reduce_wild_suggestions(candidates)
+end
+
+private def reduce_to_mistypes(suggestions : Array(Suggestion), term : String, limit : Int32) : Array(Suggestion)
+  threshold = ((term.size - 1).to_f64 * 0.25).ceil.to_i32
+  result = [] of Suggestion
+  suggestions.each do |suggestion|
+    break if result.size >= limit
+    distance_to_term = suggestion.levenshtein_distance
+    if distance_to_term.nil?
+      distance_to_term = distance(suggestion.word, term)
+      suggestion.levenshtein_distance = distance_to_term
+    end
+    result << suggestion if distance_to_term <= threshold
+  end
+  result
+end
+
+private def reduce_to_misspells(suggestions : Array(Suggestion), term : String, limit : Int32) : Array(Suggestion)
+  result = [] of Suggestion
+  suggestions.each do |suggestion|
+    break if result.size >= limit
+    length = term.size < suggestion.word.size ? term.size : suggestion.word.size
+    distance_to_term = suggestion.levenshtein_distance
+    if distance_to_term.nil?
+      distance_to_term = distance(suggestion.word, term)
+      suggestion.levenshtein_distance = distance_to_term
+    end
+    result << suggestion if distance_to_term < length - 1
+  end
+  result
+end
+
+private def reduce_wild_suggestions(suggestions : Array(Suggestion)) : Array(Suggestion)
+  return suggestions if suggestions.size <= 1
+  threshold = suggestions.first.jaro_winkler_similarity * 0.98
+  result = [] of Suggestion
+  suggestions.each do |suggestion|
+    result << suggestion if suggestion.jaro_winkler_similarity > threshold
+  end
+  result
+end

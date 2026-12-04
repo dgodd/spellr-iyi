@@ -1,0 +1,11 @@
+/.git
+/.github
+/.spellr_wordlists/
+/.spellr.yml
+/.gitignore
+/.dockerignore
+/Dockerfile
+/spellr-bin
+/spellr-bin.dwarf
+/tmp
+/wordlists

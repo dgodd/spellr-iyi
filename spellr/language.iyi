@@ -1,0 +1,76 @@
+# One configured language: what files it owns, and the wordlists it reads.
+module spellr/language
+
+import spellr/file::{File}
+import spellr/wordlist::{Wordlist}
+import spellr/pattern::{PatternSet}
+import spellr/paths::{wordlist_path, locale_wordlist_path}
+
+pub class Language
+  getter name : String
+  getter key : String
+  getter locales : Array(String)
+  getter pwd : String
+
+  @addable : Bool
+  @matcher : PatternSet
+  @project_wordlist : Wordlist?
+  @base_wordlists : Array(Wordlist)?
+
+  def initialize(
+    name : String,
+    key : String? = nil,
+    includes : Array(String) = [] of String,
+    hashbangs : Array(String) = [] of String,
+    locales : Array(String) = [] of String,
+    addable : Bool = true,
+    pwd : String = ".",
+  )
+    @name = name
+    @key = key || (name.size > 0 ? name[0, 1] : name)
+    @locales = locales
+    @addable = addable
+    @pwd = pwd
+    patterns = includes.dup
+    hashbangs.each { |hashbang| patterns << "#!:" + hashbang }
+    @matcher = PatternSet.new(patterns)
+    @project_wordlist = nil
+    @base_wordlists = nil
+  end
+
+  def addable? : Bool
+    @addable
+  end
+
+  # The bundled lists are loaded once; the project list is checked on every
+  # call, because interactive editing can create it after the first file.
+  def wordlists : Array(Wordlist)
+    base = @base_wordlists
+    if base.nil?
+      base = [] of Wordlist
+      gem = Wordlist.new(wordlist_path(@name))
+      base << gem if gem.exist?
+      @locales.each do |locale|
+        localized = Wordlist.new(locale_wordlist_path(@name, locale))
+        base << localized if localized.exist?
+      end
+      @base_wordlists = base
+    end
+    result = base.dup
+    project = project_wordlist
+    result << project if project.exist?
+    result
+  end
+
+  def project_wordlist : Wordlist
+    @project_wordlist ||= Wordlist.new(
+      @pwd + "/.spellr_wordlists/" + @name + ".txt",
+      @name
+    )
+  end
+
+  def matches?(file : File) : Bool
+    return true if @matcher.empty?
+    @matcher.allows?(file.relative_path, false, file.first_line)
+  end
+end

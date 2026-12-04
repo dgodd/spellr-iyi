@@ -1,0 +1,70 @@
+# A file under the spell check: its path, and the few reads and writes the
+# tokenizer and the autocorrector need.
+module spellr/file
+
+import std/path
+
+pub class File
+  getter path : String
+  getter pwd : String
+
+  def initialize(@path : String, @pwd : String = ".")
+  end
+
+  # The location-less token a test or a suggester builds with no file behind it.
+  def self.placeholder : File
+    File.new("[string]", ".")
+  end
+
+  # The path as the person typed it, minus the working directory when it is
+  # underneath it.
+  def relative_path : String
+    base = @pwd
+    if @path.starts_with?(base + "/")
+      @path[base.bytesize + 1, @path.bytesize - base.bytesize - 1]
+    elsif @path == base
+      "."
+    else
+      @path
+    end
+  end
+
+  def read : String
+    ::File.read(@path)
+  end
+
+  def write(contents : String) : Nil
+    ::File.write(@path, contents)
+  end
+
+  def exist? : Bool
+    ::File.exists?(@path)
+  end
+
+  def delete : Nil
+    ::File.delete(@path)
+  end
+
+  # The first line, or nil when the file cannot be read. A hashbang is all
+  # this is for, so a short prefix is enough and a whole read is not.
+  def first_line : String?
+    return nil unless exist?
+    text = read
+    at = text.byte_index("\n")
+    at ? text[0, at] : text
+  end
+
+  # Replace *byte_len* bytes at *byte_start* with *replacement*, counted in
+  # bytes because that is what `String#[]` counts here.
+  def insert(replacement : String, byte_start : Int32, byte_len : Int32) : Nil
+    body = read
+    before = body[0, byte_start]
+    after_start = byte_start + byte_len
+    after = body[after_start, body.bytesize - after_start]
+    write(before + replacement + after)
+  end
+
+  def to_s : String
+    @path
+  end
+end
