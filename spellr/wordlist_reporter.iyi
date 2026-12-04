@@ -6,6 +6,7 @@ import spellr/base_reporter::{BaseReporter}
 import spellr/output::{Output}
 import spellr/config::{Config}
 import spellr/token::{Token}
+import spellr/file_report::{FileReport}
 
 pub class WordlistReporter < BaseReporter
   @words : Hash(String, Bool)
@@ -23,5 +24,16 @@ pub class WordlistReporter < BaseReporter
   def call(token : Token) : Token?
     @words[token.normalized] = true
     nil
+  end
+
+  def extra_words : String
+    @words.keys.join("\n")
+  end
+
+  def merge(report : FileReport) : Nil
+    unless report.words.empty?
+      report.words.split('\n').each { |word| @words[word] = true }
+    end
+    super(report)
   end
 end

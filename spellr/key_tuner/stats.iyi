@@ -2,6 +2,7 @@
 module spellr/key_tuner/stats
 
 import std/math::{Math}
+import spellr/key_tuner/exp::{natural_exp}
 
 pub def mean(values : Array(T)) : Float64 forall T
   return 0.0 if values.empty?
@@ -46,5 +47,5 @@ pub def gaussian_probability(
 
   difference = value - mean
   exponent = -(difference * difference) / (2.0 * variance)
-  (1.0 / Math.sqrt(2.0 * Math::PI * variance)) * Math.exp(exponent)
+  (1.0 / Math.sqrt(2.0 * Math::PI * variance)) * natural_exp(exponent)
 end

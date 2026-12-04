@@ -33,12 +33,17 @@ The wordlists and the classifier data are copied unchanged.
 * **No global mutable `Spellr.config`.** The `Config` is built by the CLI and
   passed down, so words are read from the module graph rather than from
   singleton state.
-* **`--parallel` is accepted and ignored.** The output is the same, and it
-  is written in a deterministic file order. The flag survives because
-  scripts and configs pass it. iyi's `Share` rules make sharing the mutable
-  wordlist caches across `spawn(unit: :new)` tasks a redesign; the
-  sequential path is tuned instead (README, "Performance"), and is faster
-  than Ruby's sequential run and about level with its parallel one.
+* **`--parallel` is real, and its output is ordered.** Each worker owns a
+  `Config` (and so its own wordlist caches) and takes files from a shared
+  counter; the per-file reports come back over a channel and are merged in
+  file order, so the result matches `--no-parallel`. A report carries only
+  strings and counters, which iyi's `Share` rule allows across a
+  `spawn(unit: :new)`. The pool is capped at four workers — more duplicated
+  the wordlists and classifier faster than they helped — and trees under 64
+  files stay serial to avoid paying for workers at all. `--interactive` is
+  still refused with `--parallel`, as in Ruby. std's `Math.exp` reads a
+  module-level table the reach rule refuses, so the classifier uses a local
+  table-free `exp` (`spellr/key_tuner/exp.iyi`).
 * **Interactive mode reads lines, not keystrokes.** iyi's prelude offers
   whole-line input; a raw single-key terminal session is not provided. The
   commands are `a`, `s`, `S`, `r <word>`, `R <word>`, `h`, a suggestion's

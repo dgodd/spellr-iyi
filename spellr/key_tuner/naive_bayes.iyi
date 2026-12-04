@@ -18,23 +18,6 @@ pub struct FeatureStats
 end
 
 pub class NaiveBayes
-  @@shared : Hash(Int32, NaiveBayes)?
-
-  # One classifier per heuristic weight, so several tokenizers share the
-  # parsed artefact and the classification cache.
-  def self.shared(heuristic_weight : Int32) : NaiveBayes
-    cache = @@shared
-    if cache.nil?
-      cache = {} of Int32 => NaiveBayes
-      @@shared = cache
-    end
-    existing = cache[heuristic_weight]?
-    return existing unless existing.nil?
-    created = NaiveBayes.new(heuristic_weight: heuristic_weight)
-    cache[heuristic_weight] = created
-    created
-  end
-
   getter feature_set : Hash(String, Hash(String, FeatureStats))
   getter num_classes : Int32
   getter classes : Array(String)

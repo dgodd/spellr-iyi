@@ -1,0 +1,30 @@
+# One file's report, in values that may cross a worker boundary. Every
+# field is set in `initialize`, which makes the struct `Share`.
+module spellr/file_report
+
+pub struct FileReport
+  getter index : Int32
+  getter stdout_text : String
+  getter stderr_text : String
+  getter checked : Int32
+  getter errors : Int32
+  getter fixed : Int32
+  getter unfixed : Int32
+  getter exit_code : Int32
+  getter filenames : String
+  getter words : String
+
+  def initialize(
+    @index : Int32,
+    @stdout_text : String,
+    @stderr_text : String,
+    @checked : Int32,
+    @errors : Int32,
+    @fixed : Int32,
+    @unfixed : Int32,
+    @exit_code : Int32,
+    @filenames : String,
+    @words : String,
+  )
+  end
+end

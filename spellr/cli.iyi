@@ -11,11 +11,7 @@ import spellr/file_list::{FileList}
 import spellr/check::{Check}
 import spellr/check_dry_run::{CheckDryRun}
 import spellr/base_reporter::{BaseReporter}
-import spellr/reporter::{Reporter}
-import spellr/quiet_reporter::{QuietReporter}
-import spellr/wordlist_reporter::{WordlistReporter}
-import spellr/autocorrect_reporter::{AutocorrectReporter}
-import spellr/interactive::{Interactive}
+import spellr/reporters::{build_reporter}
 import spellr/string_format::{red}
 
 HELP_LINES = [
@@ -71,29 +67,14 @@ pub class CLI
       return 1
     end
 
-    reporter = build_reporter(options.reporter_kind, config)
+    reporter = build_reporter(options.reporter_kind, @output, config)
     files = FileList.new(options.files, config).to_a
     checker = if options.dry_run
                 CheckDryRun.new(files, reporter, config)
               else
-                Check.new(files, reporter, config)
+                Check.new(files, reporter, config, options.reporter_kind)
               end
     checker.check
     checker.exit_code
-  end
-
-  private def build_reporter(kind : ReporterKind, config : Config) : BaseReporter
-    case kind
-    in ReporterKind::Wordlist
-      WordlistReporter.new(@output, config)
-    in ReporterKind::Quiet
-      QuietReporter.new(config)
-    in ReporterKind::Interactive
-      Interactive.new(@output, config)
-    in ReporterKind::Autocorrect
-      AutocorrectReporter.new(@output, config)
-    in ReporterKind::Normal
-      Reporter.new(@output, config)
-    end
   end
 end

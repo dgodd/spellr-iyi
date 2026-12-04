@@ -20,8 +20,8 @@ pub class Output
     @exit_code = value unless value == 0
   end
 
-  def increment(counter : String) : Nil
-    @counts[counter] = @counts[counter] + 1
+  def increment(counter : String, by : Int32 = 1) : Nil
+    @counts[counter] = @counts[counter] + by
   end
 
   def puts(text : String) : Nil

@@ -1,17 +1,11 @@
 # Say nothing, count everything.
 module spellr/quiet_reporter
 
-import std/io::{Memory}
 import spellr/base_reporter::{BaseReporter}
-import spellr/output::{Output}
 import spellr/config::{Config}
 import spellr/token::{Token}
 
 pub class QuietReporter < BaseReporter
-  def initialize(config : Config)
-    super(Output.new(Memory.new, Memory.new, Memory.new), config)
-  end
-
   def call(token : Token) : Token?
     nil
   end

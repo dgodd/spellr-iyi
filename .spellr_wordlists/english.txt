@@ -24,6 +24,7 @@ beihang
 bool
 bundler
 bytesize
+cancelled
 capfile
 casecmp
 changelog
@@ -120,6 +121,7 @@ keypress
 khz
 klass
 kwargs
+ldexp
 levenshtein
 localhost
 logstash
@@ -211,6 +213,7 @@ txt
 ubcdfghjklmnpqrstvwxyz
 unfixable
 unitless
+unoptimized
 unrecognised
 unscan
 upcase

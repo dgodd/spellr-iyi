@@ -78,6 +78,30 @@ test "interactive and parallel conflict" do
   assert_includes stderr_text, "CLI error: --interactive is incompatible with --parallel"
 end
 
+test "parallel and serial agree" do
+  dir = temp_dir("feature-parallel-output")
+  Dir.mkdir_p(dir + "/.spellr_wordlists")
+  ::File.write(dir + "/.spellr_wordlists/english.txt", "ipsum\nlorem\n")
+  index = 0
+  while index < 70
+    body = index % 2 == 0 ? "lorem dolar\n" : "ipsum amet\n"
+    ::File.write(dir + "/file_" + index.to_s + ".txt", body)
+    index = index + 1
+  end
+
+  serial_status, serial_out, serial_err = run(["--no-parallel"], dir)
+  parallel_status, parallel_out, parallel_err = run(["--parallel"], dir)
+  assert_eq serial_status, parallel_status
+  assert_eq serial_out, parallel_out
+  assert_eq serial_err, parallel_err
+
+  serial_status, serial_out, serial_err = run(["--wordlist", "--no-parallel"], dir)
+  parallel_status, parallel_out, parallel_err = run(["--wordlist", "--parallel"], dir)
+  assert_eq serial_status, parallel_status
+  assert_eq serial_out, parallel_out
+  assert_eq serial_err, parallel_err
+end
+
 test "missing config" do
   dir = temp_dir("feature-missing-config")
   path = dir + "/nope.yml"

@@ -3,13 +3,20 @@
 module spellr/check
 
 import std/file
-
+import std/io::{Memory}
+import std/list::{List}
 import std/text
+
 import spellr/config::{Config}
 import spellr/file::{File}
+import spellr/output::{Output}
 import spellr/base_reporter::{BaseReporter}
+import spellr/file_report::{FileReport}
+import spellr/reporters::{build_reporter}
+import spellr/cli_options::{ReporterKind}
 import spellr/tokenizer::{Tokenizer}
 import spellr/token::{Token}
+import spellr/key_tuner/naive_bayes::{NaiveBayes}
 import spellr/column_location::{ColumnLocation}
 import spellr/wordlist::{Wordlist}
 import spellr/utf8
@@ -18,11 +25,35 @@ import spellr/string_format::{aqua}
 pub class Check
   getter files : Array(File)
 
-  def initialize(@files : Array(File), @reporter : BaseReporter, @config : Config)
+  # Each worker loads its own wordlists and classifier, so the pool pays a
+  # fixed cost before the first file is read. Four workers measured fastest
+  # on the corpora here; more spent the gain on duplicated caches and
+  # contention. A tree smaller than the cutoff stays serial.
+  MAX_WORKERS        =  4
+  MIN_PARALLEL_FILES = 64
+
+  @bayes : NaiveBayes
+
+  def initialize(
+    @files : Array(File),
+    @reporter : BaseReporter,
+    @config : Config,
+    @reporter_kind : ReporterKind = ReporterKind::Normal,
+  )
+    @bayes = NaiveBayes.new(heuristic_weight: @config.key_heuristic_weight)
   end
 
   def check : Nil
-    @files.each { |file| check_and_count_file(file) }
+    workers = if @config.parallel && @files.size >= MIN_PARALLEL_FILES
+                parallel_workers
+              else
+                1
+              end
+    if workers > 1
+      check_in_parallel(workers)
+    else
+      @files.each { |file| check_and_count_file(file) }
+    end
     @reporter.finish
   end
 
@@ -30,54 +61,176 @@ pub class Check
     @reporter.exit_code
   end
 
+  private def parallel_workers : Int32
+    workers = IyiWorkers.count
+    workers = 1 if workers < 1
+    workers = MAX_WORKERS if workers > MAX_WORKERS
+    workers = @files.size if workers > @files.size
+    workers
+  end
+
   private def check_and_count_file(file : File) : Nil
-    content = readable_content(file)
+    content = file_content(file)
     if content.nil?
       @reporter.warn("Skipped unreadable file: #{aqua file.relative_path}")
       return
     end
-    check_file(file, content)
+    check_file_with(file, content, @config, @bayes, @reporter)
     @reporter.increment("checked")
   end
 
-  private def check_file(file : File, content : String) : Nil
-    start_at : ColumnLocation? = nil
-    loop do
-      restart = tokenize_and_report(file, start_at, content)
-      break if restart.nil?
-      start_at = restart.location
-    end
-  end
+  # Each worker owns one Config, and so one copy of the wordlists, and takes
+  # files from a shared counter. Reports come back through a channel and are
+  # merged in file order, so the output does not depend on which worker ran
+  # first.
+  private def check_in_parallel(workers : Int32) : Nil
+    size = @files.size
+    paths = [] of String
+    @files.each { |file| paths << file.path }
+    queue = List(String).new(paths)
+    claims = FileClaim.new
+    reports = Channel(FileReport).new(size)
+    pwd = @config.pwd
+    config_file = @config.config_file
+    kind = @reporter_kind
 
-  private def tokenize_and_report(file : File, start_at : ColumnLocation?, content : String) : Token?
-    wordlists = wordlists_for(file)
-    supplied = start_at.nil? ? content : nil
-    tokenizer = Tokenizer.new(file, @config, start_at, true, wordlists, supplied)
-    restart : Token? = nil
-    tokenizer.each_token do |token|
-      next unless restart.nil?
-      yielded = @reporter.call(token)
-      if yielded.nil?
-        @reporter.output.exit_code = 1
-      else
-        restart = yielded
+    group do |g|
+      workers.times do
+        g.spawn(unit: :new) do
+          worker_loop(queue, claims, reports, size, pwd, config_file, kind)
+        end
       end
     end
-    restart
+
+    collected = Array(FileReport?).new(size, nil)
+    received = 0
+    while received < size
+      case reports.receive
+      in FileReport
+        collected[it.index] = it
+      in ChannelClosed
+        break
+      in Cancelled
+        break
+      end
+      received = received + 1
+    end
+
+    collected.each do |entry|
+      if report = entry
+        @reporter.merge(report)
+      end
+    end
+  end
+end
+
+# One shared counter. `Atomic(T)` is a struct, so capturing it would copy
+# the word; this class is the reference every worker holds.
+class FileClaim
+  @next : Atomic(Int32)
+
+  def initialize
+    @next = Atomic(Int32).new(0)
   end
 
-  private def wordlists_for(file : File) : Array(Wordlist)
-    list = @config.wordlists_for(file)
-    list.sort_in_place { |a, b| b.size - a.size }
-    list
+  def claim : Int32
+    @next.add(1)
   end
+end
 
-  private def readable_content(file : File) : String?
-    return nil unless ::File.exists?(file.path)
-    return nil if ::File.directory?(file.path)
-    return nil unless ::File.readable?(file.path)
-    content = ::File.read(file.path)
-    return nil unless Spellr::Utf8.valid?(content)
-    content
+# --- the worker, and the per-file check it shares with the serial path ---
+
+def worker_loop(
+  queue : List(String),
+  claims : FileClaim,
+  reports : Channel(FileReport),
+  size : Int32,
+  pwd : String,
+  config_file : String,
+  kind : ReporterKind,
+) : Nil
+  config = Config.new(pwd, config_file)
+  bayes = NaiveBayes.new(heuristic_weight: config.key_heuristic_weight)
+  loop do
+    index = claims.claim
+    break if index >= size
+    reports.send(check_one(queue.at(index), index, config, bayes, kind))
   end
+  nil
+end
+
+def check_one(
+  path : String,
+  index : Int32,
+  config : Config,
+  bayes : NaiveBayes,
+  kind : ReporterKind,
+) : FileReport
+  file = File.new(path, config.pwd)
+  standard_out = Memory.new
+  standard_err = Memory.new
+  output = Output.new(Memory.new, standard_out, standard_err)
+  reporter = build_reporter(kind, output, config)
+  content = file_content(file)
+  if content.nil?
+    reporter.warn("Skipped unreadable file: #{aqua file.relative_path}")
+  else
+    check_file_with(file, content, config, bayes, reporter)
+    reporter.increment("checked")
+  end
+  reporter.export(index, standard_out, standard_err)
+end
+
+def check_file_with(
+  file : File,
+  content : String,
+  config : Config,
+  bayes : NaiveBayes?,
+  reporter : BaseReporter,
+) : Nil
+  start_at : ColumnLocation? = nil
+  loop do
+    restart = tokenize_with(file, start_at, content, config, bayes, reporter)
+    break if restart.nil?
+    start_at = restart.location
+  end
+end
+
+def tokenize_with(
+  file : File,
+  start_at : ColumnLocation?,
+  content : String,
+  config : Config,
+  bayes : NaiveBayes?,
+  reporter : BaseReporter,
+) : Token?
+  wordlists = wordlists_for(file, config)
+  supplied = start_at.nil? ? content : nil
+  tokenizer = Tokenizer.new(file, config, start_at, true, wordlists, supplied, bayes)
+  restart : Token? = nil
+  tokenizer.each_token do |token|
+    next unless restart.nil?
+    yielded = reporter.call(token)
+    if yielded.nil?
+      reporter.output.exit_code = 1
+    else
+      restart = yielded
+    end
+  end
+  restart
+end
+
+def wordlists_for(file : File, config : Config) : Array(Wordlist)
+  list = config.wordlists_for(file)
+  list.sort_in_place { |a, b| b.size - a.size }
+  list
+end
+
+def file_content(file : File) : String?
+  return nil unless ::File.exists?(file.path)
+  return nil if ::File.directory?(file.path)
+  return nil unless ::File.readable?(file.path)
+  content = ::File.read(file.path)
+  return nil unless Spellr::Utf8.valid?(content)
+  content
 end

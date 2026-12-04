@@ -7,6 +7,7 @@ import spellr/base_reporter::{BaseReporter}
 import spellr/output::{Output}
 import spellr/config::{Config}
 import spellr/token::{Token}
+import spellr/file_report::{FileReport}
 
 pub class Reporter < BaseReporter
   @filenames : Hash(String, Bool)
@@ -28,6 +29,17 @@ pub class Reporter < BaseReporter
     @filenames[token.location.file.relative_path] = true
     increment("total")
     nil
+  end
+
+  def extra_filenames : String
+    @filenames.keys.sorted.join("\n")
+  end
+
+  def merge(report : FileReport) : Nil
+    unless report.filenames.empty?
+      report.filenames.split('\n').each { |name| @filenames[name] = true }
+    end
+    super(report)
   end
 
   private def interactive_command : Nil

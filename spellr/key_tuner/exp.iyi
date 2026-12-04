@@ -1,0 +1,37 @@
+# `exp` without a table. std's `Math.exp` reads a module-level table that
+# the parallel reach rule refuses; range reduction plus a degree-13
+# polynomial reaches the same accuracy using only scalar constants and
+# `Math.ldexp`, which is bit manipulation.
+module spellr/key_tuner/exp
+
+import std/math::{Math}
+
+private INV_LN2 =     1.4426950408889634
+private LN2_HI  =     0.6931471805599453
+private LN2_LO  = 2.3190468138462996e-17
+
+pub def natural_exp(value : Float64) : Float64
+  return 0.0 if value < -1000.0
+  return Float64::INFINITY if value > 1000.0
+
+  k = (value * INV_LN2).round.to_i32
+  kd = k.to_f64
+  r = value - kd * LN2_HI - kd * LN2_LO
+
+  # exp(r), r in [-ln2/2, ln2/2], by Horner through 1/13!.
+  p = 1.0 / 6227020800.0
+  p = 1.0 / 479001600.0 + r * p
+  p = 1.0 / 39916800.0 + r * p
+  p = 1.0 / 3628800.0 + r * p
+  p = 1.0 / 362880.0 + r * p
+  p = 1.0 / 40320.0 + r * p
+  p = 1.0 / 5040.0 + r * p
+  p = 1.0 / 720.0 + r * p
+  p = 1.0 / 120.0 + r * p
+  p = 1.0 / 24.0 + r * p
+  p = 1.0 / 6.0 + r * p
+  p = 0.5 + r * p
+  p = 1.0 + r * p
+  p = 1.0 + r * p
+  Math.ldexp(p, k)
+end

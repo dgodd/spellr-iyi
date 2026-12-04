@@ -1,6 +1,7 @@
 # The features of a string, as the naive-Bayes classifier reads them.
 module spellr/key_tuner/possible_key
 
+import std/list::{List}
 import std/regex::{Regex}
 import std/text
 import spellr/key_tuner/stats::{mean, minimum, maximum, variance}
@@ -9,7 +10,7 @@ pub class PossibleKey
   VOWELS          = "aeiouAEIOU"
   CONSONANTS      = "bcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ"
   BASE64          = "aeiouAEIOUbcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ0123456789-_+/="
-  FEATURE_LETTERS = ["+", "-", "_", "/", "A", "z", "Z", "q", "Q", "X", "x"]
+  FEATURE_LETTERS = List(String).new(["+", "-", "_", "/", "A", "z", "Z", "q", "Q", "X", "x"])
 
   HEX_RE     = Regex.new("\\A[a-fA-F0-9\\-]+\\z")
   LOWER36_RE = Regex.new("\\A[a-z0-9]+\\z")

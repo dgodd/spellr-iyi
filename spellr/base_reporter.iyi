@@ -3,9 +3,11 @@
 # there (after an edit), or nil to carry on.
 module spellr/base_reporter
 
+import std/io::{Memory}
 import spellr/output::{Output}
 import spellr/token::{Token}
 import spellr/config::{Config}
+import spellr/file_report::{FileReport}
 import spellr/string_format::{aqua, pluralize}
 
 pub class BaseReporter
@@ -26,6 +28,43 @@ pub class BaseReporter
 
   def increment(counter : String) : Nil
     @output.increment(counter)
+  end
+
+  # Merge one file's contribution, from this process or from a worker.
+  def merge(report : FileReport) : Nil
+    write_stream(@output.stderr, report.stderr_text)
+    write_stream(@output.stdout, report.stdout_text)
+    @output.increment("checked", report.checked)
+    @output.increment("total", report.errors)
+    @output.increment("total_fixed", report.fixed)
+    @output.increment("total_unfixed", report.unfixed)
+    @output.exit_code = 1 unless report.exit_code == 0
+  end
+
+  # Snapshot one file's output and counters after a worker scanned it.
+  def export(index : Int32, stdout_mem : Memory, stderr_mem : Memory) : FileReport
+    FileReport.new(
+      index,
+      stdout_mem.to_s,
+      stderr_mem.to_s,
+      counts["checked"],
+      counts["total"],
+      counts["total_fixed"],
+      counts["total_unfixed"],
+      @output.exit_code,
+      extra_filenames,
+      extra_words,
+    )
+  end
+
+  # Reporter-specific state a worker returns for the main reporter to merge.
+  # Most reporters have none.
+  def extra_filenames : String
+    ""
+  end
+
+  def extra_words : String
+    ""
   end
 
   def puts(text : String) : Nil
@@ -54,5 +93,9 @@ pub class BaseReporter
 
   def print_value(value : Int32, noun : String, verb : String, hide_zero : Bool = false) : Nil
     warn("#{pluralize(noun, value)} #{verb}") if !hide_zero || value > 0
+  end
+
+  private def write_stream(stream : IyiIO, text : String) : Nil
+    stream.write(text) unless text.empty?
   end
 end

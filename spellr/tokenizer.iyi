@@ -33,8 +33,13 @@ pub class Tokenizer
     @skip_key : Bool = true,
     wordlists : Array(Wordlist)? = nil,
     content : String? = nil,
+    bayes : NaiveBayes? = nil,
   )
-    @bayes = NaiveBayes.shared(@config.key_heuristic_weight)
+    if given = bayes
+      @bayes = given
+    else
+      @bayes = NaiveBayes.new(heuristic_weight: @config.key_heuristic_weight)
+    end
     @wordlists = wordlists
     @content = content
   end

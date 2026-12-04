@@ -1,0 +1,27 @@
+# Build the reporter a run asked for.
+module spellr/reporters
+
+import spellr/output::{Output}
+import spellr/config::{Config}
+import spellr/cli_options::{ReporterKind}
+import spellr/base_reporter::{BaseReporter}
+import spellr/reporter::{Reporter}
+import spellr/quiet_reporter::{QuietReporter}
+import spellr/wordlist_reporter::{WordlistReporter}
+import spellr/autocorrect_reporter::{AutocorrectReporter}
+import spellr/interactive::{Interactive}
+
+pub def build_reporter(kind : ReporterKind, output : Output, config : Config) : BaseReporter
+  case kind
+  in ReporterKind::Wordlist
+    WordlistReporter.new(output, config)
+  in ReporterKind::Quiet
+    QuietReporter.new(output, config)
+  in ReporterKind::Interactive
+    Interactive.new(output, config)
+  in ReporterKind::Autocorrect
+    AutocorrectReporter.new(output, config)
+  in ReporterKind::Normal
+    Reporter.new(output, config)
+  end
+end

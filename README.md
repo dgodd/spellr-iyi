@@ -46,13 +46,17 @@ You need [iyi](https://iyi.dev) 0.22.0 or later. From the root of this
 repository:
 
 ```bash
-$ iyi build spellr.iyi -o spellr-bin
+$ iyi build --release spellr.iyi -o spellr-bin
 ```
+
+`--release` is `-O3`; an unoptimized build is an order of magnitude slower.
+Use plain `iyi build` (or `make debug`) only while iterating.
 
 Or:
 
 ```bash
-$ make build      # build
+$ make build      # iyi build --release
+$ make debug      # iyi build (unoptimized)
 $ make test       # iyi test
 $ make check      # iyi check spellr.iyi
 ```
@@ -276,12 +280,13 @@ $ spellr-bin --suppress-file-rules .git/COMMIT_EDITMSG
 
 ## Performance
 
-The compiled binary is faster than the Ruby 0.12.0 gem on the same corpus.
-On the Ruby repository's own 95 files it takes about 0.12 s, against 0.21 s
-for Ruby with `--no-parallel` and 0.23 s with its parallel worker pool. On
-300 synthetic source files it takes about 0.26 s, against 0.41 s for Ruby
-sequential and level with Ruby's parallel run. Measured on macOS arm64 with
-the page cache warm, iyi 0.22.0.
+The compiled binary is much faster than the Ruby 0.12.0 gem on the same
+corpus. On the Ruby repository's own 95 files a release build takes about
+0.03 s, against 0.20 s for Ruby with `--no-parallel` and 0.22 s with its
+parallel worker pool. On 300 synthetic source files it takes about 0.03 s,
+against 0.41 s for Ruby sequential and 0.26 s for Ruby's parallel run; on
+1,200 synthetic files, about 0.08 s against 1.32 s and 0.46 s. Measured on
+macOS arm64 with the page cache warm, iyi 0.22.0, built with `--release`.
 
 What got it there:
 
@@ -296,8 +301,9 @@ What got it there:
   per language that has hashbang patterns; and
 * each file is read once, validated as UTF-8, and handed to the tokenizer.
 
-`--parallel` is still accepted and checked; the scan itself runs in one
-deterministic order (see `PORTING.md`).
+`--parallel` scans files on up to four workers and merges the reports in
+file order, so the output is identical to `--no-parallel`. Small trees stay
+serial because each worker loads its own wordlists (see `PORTING.md`).
 
 ## Development
 

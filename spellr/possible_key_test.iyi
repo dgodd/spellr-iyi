@@ -9,7 +9,7 @@ test "might not be a character set" do
 end
 
 test "classifies character sets" do
-  bayes = NaiveBayes.shared(5)
+  bayes = NaiveBayes.new(heuristic_weight: 5)
   assert_eq false, bayes.key?("café")
   assert_eq false, bayes.key?("a7cé2xX")
   assert_eq true, bayes.key?("XXXX1345ZZZZ1")

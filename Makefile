@@ -1,8 +1,11 @@
 IYI ?= iyi
 
-.PHONY: build test check spellr clean
+.PHONY: build debug test check spellr clean
 
 build:
+	$(IYI) build --release spellr.iyi -o spellr-bin
+
+debug:
 	$(IYI) build spellr.iyi -o spellr-bin
 
 test:
