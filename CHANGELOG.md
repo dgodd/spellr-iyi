@@ -1,3 +1,8 @@
+# v0.12.1
+
+- Fix the Docker build: include the embedded wordlists and install a linker in
+  the build stage
+
 # v0.12.0
 
 - Require stringio in the tokenizer (thanks @alexdeng-mp)

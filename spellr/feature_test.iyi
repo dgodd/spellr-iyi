@@ -51,23 +51,23 @@ test "--version" do
   dir = temp_dir("feature-version")
   status, stdout_text, _stderr_text = run(["--version"], dir)
   assert_eq 0, status
-  assert_eq "0.12.0\n", stdout_text
+  assert_eq "0.12.1\n", stdout_text
 
   status, stdout_text, _stderr_text = run(["-v"], dir)
   assert_eq 0, status
-  assert_eq "0.12.0\n", stdout_text
+  assert_eq "0.12.1\n", stdout_text
 
   status, stdout_text, _stderr_text = run(["--version", "--interactive"], dir)
   assert_eq 0, status
-  assert_eq "0.12.0\n", stdout_text
+  assert_eq "0.12.1\n", stdout_text
 
   status, stdout_text, _stderr_text = run(["-vi"], dir)
   assert_eq 0, status
-  assert_eq "0.12.0\n", stdout_text
+  assert_eq "0.12.1\n", stdout_text
 
   status, stdout_text, _stderr_text = run(["-v", "--version"], dir)
   assert_eq 0, status
-  assert_eq "0.12.0\n", stdout_text
+  assert_eq "0.12.1\n", stdout_text
 end
 
 test "interactive and parallel conflict" do
