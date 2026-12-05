@@ -69,6 +69,7 @@ eot
 eplace
 erb
 ercim
+esac
 esque
 exclusions
 exe
@@ -221,6 +222,7 @@ ttf
 tty
 txt
 ubcdfghjklmnpqrstvwxyz
+uname
 unfixable
 unitless
 unoptimized
